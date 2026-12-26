@@ -72,6 +72,8 @@ class Problem(BaseModel):
     content: str = ""
     config: dict[str, Any] = Field(default_factory=dict)
     samples: list[Sample] = Field(default_factory=list)
+    score: float = 0.0
+    starred: bool = False
 
 
 class Submission(BaseModel):

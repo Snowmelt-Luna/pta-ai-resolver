@@ -136,6 +136,8 @@ class Submitter:
                 )
         except Exception as exc:  # noqa: BLE001 - persistence failure must not block submission
             logger.warning("提交记录落库失败: %s", exc)
+            return
+        bus.progress_changed.emit()
 
     @staticmethod
     def _extract_submission_id(data: Any) -> str:
@@ -223,6 +225,8 @@ class Submitter:
                 )
         except Exception as exc:  # noqa: BLE001
             logger.warning("判题结果落库失败: %s", exc)
+            return
+        bus.progress_changed.emit()
 
     @staticmethod
     def build_judge_feedback(detail: dict[str, Any], max_cases: int = 3) -> list[str]:

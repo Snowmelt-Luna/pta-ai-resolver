@@ -12,6 +12,7 @@ class EventBus(QObject):
     session_changed = pyqtSignal(bool)          # logged in?
     logout_requested = pyqtSignal()             # user clicked sign out
     problem_sets_loaded = pyqtSignal(list)      # cached/remote problem sets
+    progress_changed = pyqtSignal()             # submissions / answers / cache changed
     error_occurred = pyqtSignal(str)            # user-facing error
 
     def log(self, level: str, message: str) -> None:

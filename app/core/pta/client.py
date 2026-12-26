@@ -264,6 +264,7 @@ class PtaClient:
             content=ensure_choices(content, config),
             config=config,
             samples=extract_samples(content, config),
+            score=float(raw.get("score") or 0),
         )
 
     @staticmethod
@@ -297,12 +298,13 @@ class PtaClient:
             conn.executemany(
                 """
                 INSERT INTO problems
-                    (id, problem_set_id, problem_type, order_index, title, content, config_json, samples_json)
-                VALUES (:id, :problem_set_id, :problem_type, :order_index, :title, :content, :config_json, :samples_json)
+                    (id, problem_set_id, problem_type, order_index, title, content, config_json, samples_json, score)
+                VALUES (:id, :problem_set_id, :problem_type, :order_index, :title, :content, :config_json, :samples_json, :score)
                 ON CONFLICT(id) DO UPDATE SET
                     problem_type=excluded.problem_type, order_index=excluded.order_index,
                     title=excluded.title, content=excluded.content,
-                    config_json=excluded.config_json, samples_json=excluded.samples_json
+                    config_json=excluded.config_json, samples_json=excluded.samples_json,
+                    score=excluded.score
                 """,
                 [
                     {
@@ -314,6 +316,7 @@ class PtaClient:
                         "content": p.content,
                         "config_json": json.dumps(p.config, ensure_ascii=False),
                         "samples_json": json.dumps([s.model_dump() for s in p.samples], ensure_ascii=False),
+                        "score": p.score,
                     }
                     for p in problems
                 ],
@@ -339,8 +342,49 @@ class PtaClient:
                         content=row["content"],
                         config=json.loads(row["config_json"] or "{}"),
                         samples=[Sample(**s) for s in json.loads(row["samples_json"] or "[]")],
+                        score=float(row["score"] or 0),
+                        starred=bool(row["starred"]),
                     )
                 )
             except (ValueError, sqlite3.Error, TypeError):
                 logger.warning("跳过损坏的题目缓存 id=%s", row["id"])
         return result
+
+    @staticmethod
+    def set_starred(problem_id: str, starred: bool) -> None:
+        with connect() as conn:
+            conn.execute(
+                "UPDATE problems SET starred=? WHERE id=?",
+                (1 if starred else 0, problem_id),
+            )
+
+    @staticmethod
+    def get_custom_tests(problem_id: str) -> list[Sample]:
+        with connect() as conn:
+            rows = conn.execute(
+                "SELECT input, output FROM custom_tests WHERE problem_id=? ORDER BY id",
+                (problem_id,),
+            ).fetchall()
+        return [Sample(input=row["input"], output=row["output"]) for row in rows]
+
+    @staticmethod
+    def add_custom_test(problem_id: str, input_text: str, output_text: str) -> None:
+        with connect() as conn:
+            conn.execute(
+                "INSERT INTO custom_tests (problem_id, input, output) VALUES (?, ?, ?)",
+                (problem_id, input_text, output_text),
+            )
+
+    @staticmethod
+    def delete_custom_test(test_id: int) -> None:
+        with connect() as conn:
+            conn.execute("DELETE FROM custom_tests WHERE id=?", (test_id,))
+
+    @staticmethod
+    def custom_test_rows(problem_id: str) -> list[dict[str, Any]]:
+        with connect() as conn:
+            rows = conn.execute(
+                "SELECT id, input, output FROM custom_tests WHERE problem_id=? ORDER BY id",
+                (problem_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]

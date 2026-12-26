@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.core.pta.models import Problem, ProblemType
 from app.core.pta.session import SessionKeeper
@@ -26,6 +26,27 @@ class RepairOutcome:
     submission_id: str = ""
     judge_status: str = ""
     score: float | None = None
+    cases: list[dict] = field(default_factory=list)
+    failing: list[dict] = field(default_factory=list)
+
+
+def _sample_cases(samples: list, results: list) -> tuple[list[dict], list[dict]]:
+    """Convert sandbox RunResults into serialisable case dicts for the judge panel."""
+    cases: list[dict] = []
+    failing: list[dict] = []
+    for index, (sample, result) in enumerate(zip(samples, results), 1):
+        entry = {
+            "name": f"样例 {index}",
+            "status": result.status,
+            "elapsed_ms": result.elapsed_ms,
+            "expected": sample.output,
+            "actual": result.stdout,
+            "stderr": result.stderr or result.detail,
+        }
+        cases.append(entry)
+        if result.status != "AC":
+            failing.append(entry)
+    return cases, failing
 
 
 class FeedbackLoop:
@@ -61,6 +82,28 @@ class FeedbackLoop:
             return RepairOutcome(False, "SUBMIT_FAILED", detail=outcome.detail, code=code)
         sid = outcome.submission_ids[0] if outcome.submission_ids else ""
         detail = self.submitter.poll_judge(exam_id, sid) if sid else {}
+        cases = [
+            {
+                "name": f"用例 {item.get('case')}",
+                "status": str(item.get("result") or ""),
+                "elapsed_ms": float(item.get("time_ms") or 0),
+                "expected": "",
+                "actual": str(item.get("stdout") or ""),
+                "stderr": str(item.get("stderr") or item.get("error") or ""),
+            }
+            for item in (detail.get("cases") or [])
+        ]
+        failing = [
+            {
+                "name": f"用例 {item.get('case')}",
+                "status": str(item.get("result") or ""),
+                "elapsed_ms": float(item.get("time_ms") or 0),
+                "expected": "",
+                "actual": str(item.get("stdout") or ""),
+                "stderr": str(item.get("stderr") or item.get("error") or ""),
+            }
+            for item in (detail.get("failing") or [])
+        ]
         return RepairOutcome(
             ok=detail.get("status") == "ACCEPTED",
             status=detail.get("status") or "UNKNOWN",
@@ -69,6 +112,8 @@ class FeedbackLoop:
             submission_id=sid,
             judge_status=detail.get("status") or "",
             score=detail.get("score"),
+            cases=cases,
+            failing=failing,
         )
 
     def repair_and_resubmit(
@@ -77,6 +122,8 @@ class FeedbackLoop:
         problem: Problem,
         previous_code: str = "",
         feedback: list[str] | None = None,
+        language: str = "PYTHON3",
+        custom_samples: list | None = None,
     ) -> RepairOutcome:
         """Use PTA failing cases to drive another AI repair round, then resubmit."""
         if problem.problem_type != ProblemType.PROGRAMMING:
@@ -96,13 +143,16 @@ class FeedbackLoop:
                 self.settings.solver.sandbox_memory_mb,
             )
             loop = SolverLoop(provider, runner, self.settings.solver.max_fix_rounds)
-            result = loop.repair(problem, previous_code, feedback)
+            result = loop.repair(problem, previous_code, feedback, language, custom_samples)
             if not result.ok:
                 return RepairOutcome(False, result.status, detail=result.detail, code=result.code)
-            return self._submit_and_judge(
+            outcome = self._submit_and_judge(
                 exam_id, problem, result.payload.get("program", ""),
-                result.payload.get("compiler", "PYTHON3"),
+                result.payload.get("compiler", language),
             )
+            if not outcome.code:
+                outcome.code = result.code
+            return outcome
         finally:
             provider.close()
 
@@ -112,26 +162,67 @@ class FeedbackLoop:
         problem: Problem,
         code: str,
         language: str = "PYTHON3",
+        custom_samples: list | None = None,
     ) -> RepairOutcome:
         """Verify manually edited code locally before submitting."""
         if problem.problem_type != ProblemType.PROGRAMMING:
             return RepairOutcome(False, "UNSUPPORTED", detail="仅支持编程题手工代码提交")
-        try:
-            audit(code)
-        except SecurityViolationError as exc:
-            return RepairOutcome(False, "SECURITY", detail=str(exc), code=code)
+        if language == "PYTHON3":
+            try:
+                audit(code)
+            except SecurityViolationError as exc:
+                return RepairOutcome(False, "SECURITY", detail=str(exc), code=code)
         runner = SandboxRunner(
             self.settings.solver.sandbox_timeout_sec,
             self.settings.solver.sandbox_memory_mb,
         )
-        if problem.samples:
-            results = runner.run_samples(code, problem.samples, language)
-            failed = [r for r in results if r.status != "AC"]
-            if failed:
+        samples = list(problem.samples) + list(custom_samples or [])
+        cases: list[dict] = []
+        failing: list[dict] = []
+        if samples:
+            results = runner.run_samples(code, samples, language)
+            cases, failing = _sample_cases(samples, results)
+            if failing:
                 return RepairOutcome(
-                    False, failed[0].status,
-                    detail=f"本地样例失败 {len(failed)}/{len(results)}：{failed[0].detail}",
+                    False, failing[0]["status"],
+                    detail=f"本地样例失败 {len(failing)}/{len(cases)}：{failing[0]['stderr']}",
                     code=code,
+                    cases=cases,
+                    failing=failing,
                 )
         logger.info("手工代码通过本地校验，准备提交 %s", problem.id)
-        return self._submit_and_judge(exam_id, problem, code, language)
+        outcome = self._submit_and_judge(exam_id, problem, code, language)
+        outcome.cases = cases or outcome.cases
+        outcome.failing = failing or outcome.failing
+        return outcome
+
+    def verify_code(
+        self,
+        problem: Problem,
+        code: str,
+        language: str = "PYTHON3",
+        custom_samples: list | None = None,
+    ) -> RepairOutcome:
+        """Run local verification only (no submission) and return per-case results."""
+        if language == "PYTHON3":
+            try:
+                audit(code)
+            except SecurityViolationError as exc:
+                return RepairOutcome(False, "SECURITY", detail=str(exc), code=code)
+        runner = SandboxRunner(
+            self.settings.solver.sandbox_timeout_sec,
+            self.settings.solver.sandbox_memory_mb,
+        )
+        samples = list(problem.samples) + list(custom_samples or [])
+        if not samples:
+            return RepairOutcome(True, "UNVERIFIED", detail="无题面样例，未做本地验证", code=code)
+        results = runner.run_samples(code, samples, language)
+        cases, failing = _sample_cases(samples, results)
+        if failing:
+            return RepairOutcome(
+                False, failing[0]["status"],
+                detail=f"本地样例失败 {len(failing)}/{len(cases)}：{failing[0]['stderr']}",
+                code=code, cases=cases, failing=failing,
+            )
+        return RepairOutcome(True, "AC", detail=f"全部 {len(cases)} 个样例通过", code=code,
+                             cases=cases)

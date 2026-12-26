@@ -1,11 +1,13 @@
-"""Windows 11 Fluent main window."""
+"""Main window: QFluentWidgets navigation shell with a flat, custom-painted page area."""
 
 from __future__ import annotations
 
 from PyQt6.QtCore import QTimer
+from PyQt6.QtGui import QColor
+from PyQt6.QtWidgets import QApplication
 
 from qfluentwidgets import FluentIcon as FIF
-from qfluentwidgets import FluentWindow, NavigationItemPosition
+from qfluentwidgets import FluentWindow, NavigationItemPosition, qconfig
 
 from app.core.coordinator import TaskCoordinator
 from app.core.events import bus
@@ -22,7 +24,8 @@ from app.ui.interface.history_interface import HistoryInterface
 from app.ui.interface.overview_interface import OverviewInterface
 from app.ui.interface.settings_interface import SettingsInterface
 from app.ui.interface.solver_interface import SolverInterface
-from app.ui.theme.theme_manager import ThemeManager
+from app.ui.theme.theme_manager import ThemeManager, theme_signals
+from app.ui.theme.tokens import palette
 
 
 class MainWindow(FluentWindow):
@@ -32,8 +35,9 @@ class MainWindow(FluentWindow):
         ThemeManager.apply(self.settings.theme)
 
         self.setWindowTitle("PTA AI Resolver")
-        self.resize(1180, 740)
-        self.setMinimumSize(960, 640)
+        self.resize(1320, 820)
+        self.setMinimumSize(1080, 700)
+        self.setMicaEffectEnabled(False)
 
         self.session = SessionKeeper(self.settings)
         self.login_flow = LoginFlow(self.settings, self.session, self)
@@ -42,18 +46,27 @@ class MainWindow(FluentWindow):
         self.submitter = Submitter(self.session, self.settings)
         self.feedback_loop = FeedbackLoop(self.settings, self.session, self.submitter)
 
-        self.overview_interface = OverviewInterface(self)
+        # Hidden fetch helper: owns the network worker for refreshing problem sets.
         self.exams_interface = ExamsInterface(self.settings, self.session, self)
+        self.exams_interface.hide()
+
+        self.overview_interface = OverviewInterface(
+            self.settings, self.session, self.pta_client, self
+        )
         self.solver_interface = SolverInterface(
             self.settings, self.coordinator, self.submitter, self.feedback_loop, self
         )
         self.history_interface = HistoryInterface(self)
         self.settings_interface = SettingsInterface(self.settings, self)
 
-        self.addSubInterface(self.overview_interface, FIF.HOME, "总览")
-        self.addSubInterface(self.exams_interface, FIF.BOOK_SHELF, "试卷与题库")
-        self.addSubInterface(self.solver_interface, FIF.CODE, "解题台")
-        self.addSubInterface(self.history_interface, FIF.HISTORY, "提交记录")
+        self.navigationInterface.setExpandWidth(196)
+        self.navigationInterface.setMinimumExpandWidth(1080)
+        self.navigationInterface.expand(useAni=False)
+        self.navigationInterface.setCollapsible(False)
+
+        self.addSubInterface(self.overview_interface, FIF.HOME, "工作台")
+        self.addSubInterface(self.solver_interface, FIF.CODE, "题库")
+        self.addSubInterface(self.history_interface, FIF.HISTORY, "记录")
         self.navigationInterface.addSeparator()
         self.addSubInterface(
             self.settings_interface,
@@ -62,16 +75,28 @@ class MainWindow(FluentWindow):
             position=NavigationItemPosition.BOTTOM,
         )
 
+        self.stackedWidget.currentChanged.connect(self._on_page_changed)
         self.login_flow.succeeded.connect(self._on_login_succeeded)
         self.login_flow.cancelled.connect(self._on_login_cancelled)
         self.login_flow.failed.connect(self._on_login_failed)
         bus.logout_requested.connect(self._on_logout_requested)
-        bus.status_changed.connect(lambda text: logger.info("状态: %s", text))
+        bus.session_changed.connect(self._on_session_changed)
+        theme_signals.changed.connect(self._apply_theme)
 
         init_db()
+        self._apply_theme()
         logger.info("主窗口初始化完成 · 主题=%s", self.settings.theme)
         QTimer.singleShot(0, self._ensure_session)
 
+    # ----------------------------------------------------------------- theme
+    def _apply_theme(self) -> None:
+        pal = palette()
+        self.setCustomBackgroundColor(QColor(pal.bg), QColor(pal.bg))
+        self.navigationInterface.setStyleSheet(
+            f"NavigationInterface {{ background: transparent; }}"
+        )
+
+    # --------------------------------------------------------------- session
     def _ensure_session(self) -> None:
         if self.session.load_from_store() and self.session.is_ready():
             self._on_login_succeeded(self.session.cookies)
@@ -94,6 +119,21 @@ class MainWindow(FluentWindow):
     def _on_logout_requested(self) -> None:
         self.session.clear()
         self.login_flow.start()
+
+    def _on_session_changed(self, logged_in: bool) -> None:
+        if logged_in:
+            # Pull official problem sets, missing problem bodies and the user's
+            # real submission history so every progress figure is authoritative.
+            self.exams_interface.refresh_all()
+
+    def _on_page_changed(self, index: int) -> None:
+        widget = self.stackedWidget.widget(index)
+        if widget is self.overview_interface:
+            self.overview_interface.reload()
+        elif widget is self.history_interface:
+            self.history_interface.reload()
+        elif widget is self.solver_interface:
+            self.solver_interface.reload_sets()
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         self.coordinator.stop()

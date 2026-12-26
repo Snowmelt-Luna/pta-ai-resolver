@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QIcon
+from PyQt6.QtGui import QFont, QIcon
 from PyQt6.QtWidgets import QApplication
 
 from app import __version__
@@ -31,6 +31,7 @@ def main() -> int:
     )
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
     app = QApplication(sys.argv)
+    app.setFont(QFont("Microsoft YaHei UI", 10))
     app.setApplicationName("PTA AI Resolver")
     app.setApplicationVersion(__version__)
     app.setOrganizationName("PTA AI Resolver")

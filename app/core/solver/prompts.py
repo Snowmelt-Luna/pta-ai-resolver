@@ -21,6 +21,19 @@ SYSTEM_PROGRAMMING = (
     "注意时间复杂度与边界条件，输出格式必须与样例完全一致。"
 )
 
+SYSTEM_PROGRAMMING_CPP = (
+    "你是严谨的 PTA C++ 编程题解答引擎。只输出一个合法 JSON 对象，不要任何解释或 Markdown 代码块。"
+    "格式：{\"code\": \"完整 C++17 源代码\", \"language\": \"GXX\"}。\n"
+    "要求：包含必要头文件，从 std::cin 读取、向 std::cout 输出；仅使用 C++17 标准库；"
+    "禁止文件 I/O、system/popen、网络调用；"
+    "若题面附带图片（规则图、公式图、示意图），必须仔细阅读图片中的全部规则与公式；"
+    "注意时间复杂度与边界条件，输出格式必须与样例完全一致。"
+)
+
+
+def programming_system_prompt(language: str) -> str:
+    return SYSTEM_PROGRAMMING_CPP if language.upper() in {"GXX", "G++", "CPP"} else SYSTEM_PROGRAMMING
+
 
 def objective_prompt(problem: Problem) -> str:
     return (

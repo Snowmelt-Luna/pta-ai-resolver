@@ -9,8 +9,10 @@ from qfluentwidgets import BodyLabel, InfoBar, ListWidget, PrimaryPushButton, Te
 
 from app.core.events import bus
 from app.core.pta.client import PtaClient
+from app.core.pta.history_sync import sync_all as sync_official_history
 from app.core.pta.session import SessionKeeper
 from app.infra.config import Settings
+from app.infra.db import connect
 from app.infra.logger import logger
 
 
@@ -35,6 +37,12 @@ class _FetchWorker(QObject):
                 sets = client.list_problem_sets()
                 PtaClient.cache_problem_sets(sets)
                 self.done.emit(sets, None)
+            elif self.mode == "sync":
+                payload = self._sync(client)
+                self.done.emit(payload, None)
+            elif self.mode == "history":
+                payload = self._sync_history(client)
+                self.done.emit(payload, None)
             else:
                 problems = client.fetch_exam_problems(self.problem_set_id)
                 self.done.emit(problems, None)
@@ -43,6 +51,31 @@ class _FetchWorker(QObject):
             self.done.emit([], str(exc))
         finally:
             session.client.close()
+
+    def _sync(self, client: PtaClient) -> dict:
+        """Refresh problem sets, fetch missing problem bodies, then merge official history."""
+        sets = client.list_problem_sets()
+        PtaClient.cache_problem_sets(sets)
+        with connect() as conn:
+            cached = {r[0] for r in conn.execute("SELECT DISTINCT problem_set_id FROM problems")}
+        fetched_problems = 0
+        for item in sets:
+            psid = str(item.get("id") or item.get("problemSetId") or "")
+            if not psid or psid in cached:
+                continue
+            fetched_problems += len(client.fetch_exam_problems(psid))
+        synced = self._sync_history(client)
+        return {"sets": len(sets), "problems": fetched_problems, "submissions": synced}
+
+    def _sync_history(self, client: PtaClient) -> int:
+        with connect() as conn:
+            rows = conn.execute("SELECT id, exam_id FROM problem_sets").fetchall()
+        exam_by_set = {str(r["id"]): str(r["exam_id"] or "") for r in rows}
+        return sync_official_history(
+            client.session.client,
+            self.settings.pta.passport_api_url,
+            exam_by_set,
+        )
 
 
 class ExamsInterface(QWidget):
@@ -114,6 +147,13 @@ class ExamsInterface(QWidget):
     def refresh_sets(self) -> None:
         self._start_fetch("sets")
 
+    def refresh_all(self) -> None:
+        """Pull problem sets, missing problem bodies and official submission history."""
+        self._start_fetch("sync")
+
+    def sync_history(self) -> None:
+        self._start_fetch("history")
+
     def _on_set_selected(self, item) -> None:
         psid = item.data(Qt.ItemDataRole.UserRole)
         exam_id = item.data(Qt.ItemDataRole.UserRole + 1)
@@ -127,8 +167,17 @@ class ExamsInterface(QWidget):
             InfoBar.warning("拉取失败", error, parent=self)
             return
 
-        if self._worker is not None and self._worker.mode == "sets":
+        mode = self._worker.mode if self._worker is not None else ""
+        if mode == "sets":
             self._render_sets(payload or [])  # type: ignore[arg-type]
+        elif mode in ("sync", "history"):
+            if isinstance(payload, dict) and "sets" in payload:
+                logger.info(
+                    "同步完成：%d 个题目集，补拉 %d 道题，官方提交记录 %d 条",
+                    payload.get("sets", 0), payload.get("problems", 0),
+                    payload.get("submissions", 0),
+                )
+            bus.progress_changed.emit()
         else:
             self._render_problems(payload or [])  # type: ignore[arg-type]
 
