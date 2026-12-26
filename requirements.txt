@@ -5,6 +5,7 @@ PyQt6-WebEngine>=6.11,<6.12
 PyQt6-Fluent-Widgets[full]>=1.11.3,<2
 httpx>=0.27,<1
 pydantic>=2.10,<3
+pywin32>=306; sys_platform == "win32"
 
 # Development / build
 pytest>=8,<10

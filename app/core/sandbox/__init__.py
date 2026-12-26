@@ -1,1 +1,0 @@
-"""Local sandbox verifier."""

@@ -1,0 +1,907 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>PTA AI Resolver · UI 效果图</title>
+<style>
+  @font-face{font-family:'HarmonyOS Sans SC';font-weight:400;font-style:normal;src:url('../../app/resources/fonts/HarmonyOS_Sans_SC_Regular.ttf') format('truetype');font-display:swap}
+  @font-face{font-family:'HarmonyOS Sans SC';font-weight:500;font-style:normal;src:url('../../app/resources/fonts/HarmonyOS_Sans_SC_Medium.ttf') format('truetype');font-display:swap}
+  @font-face{font-family:'HarmonyOS Sans SC';font-weight:700;font-style:normal;src:url('../../app/resources/fonts/HarmonyOS_Sans_SC_Bold.ttf') format('truetype');font-display:swap}
+  :root{
+    --bg:#F3F5F9; --surface:#FFFFFF; --surface-alt:#F6F8FB; --hover:#EEF1F7;
+    --border:#E2E6EF; --border-strong:#C9D0DD; --track:#E6EAF2;
+    --text:#0F172A; --text-2:#505C72; --text-3:#8793A8;
+    --accent:#4F46E5; --accent-soft:#EEF0FF; --on-accent:#FFFFFF;
+    --success:#0E9F6E; --success-soft:#E1F6EE; --warning:#C2710C; --warning-soft:#FDF0DC;
+    --danger:#DC3E42; --danger-soft:#FDEBEC; --info:#2563EB; --info-soft:#E8F0FE;
+    --code-bg:#F7F8FC; --code-border:#E2E6EF; --current-line:#EEF1FC;
+    --kw:#6D28D9; --str:#0B7A5A; --cmt:#8C99AE; --num:#B45309;
+    --shadow: 0 1px 2px rgba(15,23,42,.04);
+  }
+  [data-theme="dark"]{
+    --bg:#0B0E14; --surface:#121722; --surface-alt:#171D2A; --hover:#1C2333;
+    --border:#222A3A; --border-strong:#333E52; --track:#1E2636;
+    --text:#E9EDF5; --text-2:#9AA6BC; --text-3:#66728A;
+    --accent:#818CF8; --accent-soft:#1E2542; --on-accent:#0B0E14;
+    --success:#34D399; --success-soft:#10291F; --warning:#FBBF24; --warning-soft:#2A2110;
+    --danger:#F87171; --danger-soft:#2C1517; --info:#60A5FA; --info-soft:#132037;
+    --code-bg:#0E1420; --code-border:#1E2636; --current-line:#1B2234;
+    --kw:#C4A0FF; --str:#6EE7B7; --cmt:#5B677C; --num:#FDBA74;
+    --shadow: none;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    font-family:'HarmonyOS Sans SC','Microsoft YaHei UI','Segoe UI',system-ui,-apple-system,sans-serif;
+    background:var(--bg); color:var(--text); font-size:13px; line-height:1.5;
+    -webkit-font-smoothing:antialiased; overflow:hidden;
+  }
+  .mono{font-family:'Cascadia Mono',Consolas,'Courier New',monospace}
+
+  /* ---------------- app shell ---------------- */
+  .app{height:100vh; display:flex; flex-direction:column; background:var(--bg)}
+  .topbar{
+    height:56px; flex:0 0 56px; display:flex; align-items:center; gap:26px;
+    padding:0 20px; background:var(--surface); border-bottom:1px solid var(--border);
+  }
+  .brand{display:flex; align-items:center; gap:9px; user-select:none}
+  .logo{
+    width:28px; height:28px; border-radius:8px; display:grid; place-items:center;
+    background:linear-gradient(135deg,#4F46E5,#0EA5E9); color:#fff;
+    font-size:13px; font-weight:800; letter-spacing:-.5px;
+  }
+  .brand-name{font-size:14px; font-weight:700; letter-spacing:.1px}
+  .brand-ver{font-size:10px; color:var(--text-3); margin-left:2px}
+  .tabs{display:flex; height:100%; gap:2px}
+  .tab{
+    height:100%; padding:0 14px; border:none; background:transparent; cursor:pointer;
+    font:inherit; font-size:13px; color:var(--text-2); position:relative;
+  }
+  .tab:hover{color:var(--text)}
+  .tab.on{color:var(--text); font-weight:700}
+  .tab.on::after{
+    content:''; position:absolute; left:14px; right:14px; bottom:0; height:2px;
+    background:var(--accent); border-radius:2px 2px 0 0;
+  }
+  .top-right{margin-left:auto; display:flex; align-items:center; gap:10px}
+  .sync-pill{
+    display:flex; align-items:center; gap:6px; height:28px; padding:0 10px;
+    border:1px solid var(--border); border-radius:14px; font-size:12px; color:var(--text-2);
+    background:var(--surface-alt);
+  }
+  .sync-dot{width:7px; height:7px; border-radius:50%; background:var(--success)}
+  .avatar-btn{
+    display:flex; align-items:center; gap:7px; height:32px; padding:0 10px 0 4px;
+    border-radius:16px; border:1px solid var(--border); background:var(--surface); cursor:pointer;
+  }
+  .avatar{
+    width:24px; height:24px; border-radius:50%; display:grid; place-items:center;
+    background:var(--accent-soft); color:var(--accent); font-size:11px; font-weight:700;
+  }
+  .avatar-name{font-size:12px; color:var(--text)}
+  .icon-btn{
+    width:32px; height:32px; border-radius:8px; border:1px solid var(--border);
+    background:var(--surface); color:var(--text-2); cursor:pointer; font-size:13px;
+  }
+  .icon-btn:hover{background:var(--hover); color:var(--text)}
+
+  /* ---------------- generic ---------------- */
+  .page{flex:1; min-height:0; display:none; flex-direction:column; overflow:hidden}
+  .page.active{display:flex}
+  .page-pad{padding:22px 28px 24px; overflow:auto}
+  .page-head{display:flex; align-items:flex-start; gap:12px}
+  .page-head h1{font-size:22px; font-weight:700; letter-spacing:-.2px; line-height:1.25}
+  .page-head p{font-size:12px; color:var(--text-2); margin-top:3px}
+  .page-head .spacer{flex:1}
+  .card{
+    background:var(--surface); border:1px solid var(--border); border-radius:10px;
+    padding:16px; box-shadow:var(--shadow);
+  }
+  .eyebrow{font-size:12px; font-weight:600; color:var(--text-2); letter-spacing:.2px}
+  .muted{color:var(--text-3)}
+  .small{font-size:12px}
+  .tiny{font-size:11px}
+  .spacer{flex:1}
+  .row{display:flex; align-items:center; gap:10px}
+  .col{display:flex; flex-direction:column}
+
+  .btn{
+    height:34px; padding:0 14px; border-radius:8px; font:inherit; font-size:12px; font-weight:600;
+    cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap;
+    background:var(--surface); color:var(--text); border:1px solid var(--border-strong);
+  }
+  .btn:hover{background:var(--hover)}
+  .btn.primary{background:var(--accent); color:var(--on-accent); border:1px solid transparent}
+  .btn.primary:hover{filter:brightness(1.06)}
+  .btn.ghost{background:transparent; color:var(--text-2); border:1px solid transparent}
+  .btn.ghost:hover{background:var(--hover); color:var(--text)}
+  .btn.small{height:28px; padding:0 10px; font-size:12px}
+  .btn:disabled{opacity:.55; cursor:default}
+
+  .pill{
+    display:inline-flex; align-items:center; justify-content:center; height:22px;
+    padding:0 9px; border-radius:11px; font-size:11px; font-weight:600; white-space:nowrap;
+  }
+  .pill.ok{background:var(--success-soft); color:var(--success)}
+  .pill.bad{background:var(--danger-soft); color:var(--danger)}
+  .pill.warn{background:var(--warning-soft); color:var(--warning)}
+  .pill.accent{background:var(--accent-soft); color:var(--accent)}
+  .pill.muted{background:var(--surface-alt); color:var(--text-2)}
+  .pill.sm{height:20px; padding:0 7px; font-size:10px; border-radius:10px}
+
+  .prog{height:6px; border-radius:3px; background:var(--track); overflow:hidden; flex:1; min-width:60px}
+  .prog i{display:block; height:100%; border-radius:3px; background:var(--accent)}
+  .prog.ok i{background:var(--success)}
+  .prog.thick{height:8px; border-radius:4px}
+
+  .chip{
+    height:28px; padding:0 11px; border-radius:14px; border:1px solid var(--border);
+    background:transparent; color:var(--text-2); font:inherit; font-size:12px; font-weight:500;
+    cursor:pointer; white-space:nowrap;
+  }
+  .chip:hover{background:var(--hover); color:var(--text)}
+  .chip.on{background:var(--accent-soft); color:var(--accent); border-color:var(--accent); font-weight:600}
+
+  /* ---------------- workbench ---------------- */
+  #page-workbench .page-pad{display:flex; flex-direction:column; gap:14px; padding:18px 28px 16px}
+  .metrics{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px}
+  .metric{padding:14px 16px}
+  .metric .mlabel{font-size:12px; color:var(--text-2)}
+  .metric .mval{font-size:28px; font-weight:700; letter-spacing:-.5px; margin-top:2px; font-variant-numeric:tabular-nums}
+  .metric .mhint{font-size:11px; color:var(--text-3); margin-top:2px}
+  .metric .mval small{font-size:13px; font-weight:600; color:var(--text-3); margin-left:4px; letter-spacing:0}
+  .wb-cols{display:grid; grid-template-columns:minmax(0,1.62fr) minmax(0,1fr); gap:16px; align-items:start}
+  .wb-main,.wb-side{display:flex; flex-direction:column; gap:16px; min-width:0}
+
+  .cont-title{font-size:17px; font-weight:700; margin-top:2px}
+  .cont-sub{font-size:12px; color:var(--text-3); margin-top:1px}
+  .prog-line{display:flex; align-items:center; gap:10px; margin-top:14px}
+  .prog-line .pct{font-size:13px; font-weight:700; min-width:40px; text-align:right; font-variant-numeric:tabular-nums}
+  .counts{display:flex; align-items:center; gap:7px; margin-top:8px; font-size:12px; color:var(--text-2)}
+  .counts b{font-weight:600; color:var(--text)}
+  .counts .ok{color:var(--success)} .counts .bad{color:var(--danger)}
+  .sep{color:var(--text-3)}
+  .next-box{
+    margin-top:14px; padding:11px 12px 11px 14px; border-radius:8px;
+    background:var(--surface-alt); border:1px solid var(--border);
+    display:flex; align-items:center; gap:12px;
+  }
+  .next-box .label{font-family:'Cascadia Mono',Consolas,monospace; font-size:12px; font-weight:600; color:var(--accent)}
+  .next-box .ntitle{font-size:13px; font-weight:600}
+  .next-box .nscore{font-size:12px; color:var(--text-3)}
+
+  .setrow{display:flex; align-items:center; gap:12px; padding:7px 8px 7px 0; cursor:pointer; border-radius:8px; position:relative}
+  .setrow:hover{background:var(--hover)}
+  .setrow .bar{width:3px; height:30px; border-radius:2px; background:var(--border-strong); flex:0 0 3px; margin-left:2px}
+  .setrow.done .bar{background:var(--success)} .setrow.doing .bar{background:var(--accent)}
+  .setrow .sname{font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .setrow .smeta{font-size:11px; color:var(--text-3); margin-top:1px}
+  .setrow .scount{font-size:12px; color:var(--text-2); min-width:52px; text-align:right; font-variant-numeric:tabular-nums}
+  .setrow .spct{font-size:12px; font-weight:600; min-width:38px; text-align:right; font-variant-numeric:tabular-nums}
+  .setrow .sbar{flex:1; max-width:170px; min-width:80px}
+  .more-link{font-size:12px; color:var(--text-3); margin-top:8px; padding-left:12px}
+
+  .subrow{display:flex; align-items:center; gap:9px; padding:7px 0; border-top:1px solid var(--border)}
+  .subrow:first-of-type{border-top:none; padding-top:2px}
+  .subrow .stitle{font-size:12.5px; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .subrow .stime{font-size:11px; color:var(--text-3); white-space:nowrap}
+  .subrow .sscore{font-size:12px; font-weight:600; min-width:38px; text-align:right; font-variant-numeric:tabular-nums}
+
+  .qrow{display:flex; align-items:center; gap:8px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface-alt); margin-top:7px}
+  .qrow .qcode{font-family:'Cascadia Mono',Consolas,monospace; font-size:12px; font-weight:600}
+  .qrow .qtitle{font-size:12px; color:var(--text-2); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .qs-done{color:var(--success)} .qs-run{color:var(--accent)} .qs-fail{color:var(--danger)} .qs-wait{color:var(--text-3)} .qs-cancel{color:var(--text-3)}
+  .qprogress{display:flex; align-items:center; gap:10px; margin-top:10px}
+  .qprogress .prog{max-width:150px}
+
+  /* ---------------- solver ---------------- */
+  .solver-top{padding:16px 24px 12px; display:flex; flex-direction:column; gap:10px; background:var(--bg)}
+  .solver-row1{display:flex; align-items:center; gap:10px}
+  .solver-row1 h1{font-size:20px; font-weight:700; letter-spacing:-.2px; margin-right:2px}
+  .combo{
+    height:34px; display:inline-flex; align-items:center; justify-content:space-between; gap:8px;
+    padding:0 10px; border:1px solid var(--border-strong); border-radius:8px; background:var(--surface);
+    font-size:12.5px; color:var(--text); cursor:pointer; white-space:nowrap; overflow:hidden;
+  }
+  .combo .caret{color:var(--text-3); font-size:10px}
+  .input{
+    height:34px; border:1px solid var(--border-strong); border-radius:8px; background:var(--surface);
+    padding:0 10px; font:inherit; font-size:12.5px; color:var(--text); outline:none;
+  }
+  .input::placeholder{color:var(--text-3)}
+  .search{width:210px; display:flex; align-items:center; gap:7px; padding:0 10px; border:1px solid var(--border-strong); border-radius:8px; background:var(--surface); height:34px}
+  .search input{border:none; outline:none; background:transparent; font:inherit; font-size:12.5px; color:var(--text); flex:1; min-width:0}
+  .search input::placeholder{color:var(--text-3)}
+  .search .sicon{color:var(--text-3); font-size:12px}
+  .solver-row2{display:flex; align-items:center; gap:10px}
+  .solver-row2 .prog{max-width:420px}
+  .solver-row2 .stext{font-size:12px; color:var(--text-2); white-space:nowrap}
+
+  .panes{
+    flex:1; min-height:0; display:grid; grid-template-columns:296px minmax(0,1fr) minmax(0,1.08fr);
+    border-top:1px solid var(--border);
+  }
+  .pane-left{display:flex; flex-direction:column; min-height:0; padding:12px 10px 10px 20px; border-right:1px solid var(--border)}
+  .chips{display:flex; flex-wrap:wrap; gap:6px; padding-bottom:10px}
+  .plist{flex:1; overflow:hidden; display:flex; flex-direction:column; gap:2px; padding-right:2px}
+  .prow{
+    height:56px; flex:0 0 56px; display:flex; align-items:center; gap:9px; padding:0 8px 0 9px;
+    border-radius:8px; cursor:pointer; position:relative;
+  }
+  .prow:hover{background:var(--hover)}
+  .prow.sel{background:var(--accent-soft)}
+  .prow.sel::before{content:''; position:absolute; left:0; top:10px; bottom:10px; width:3px; border-radius:2px; background:var(--accent)}
+  .cbox{
+    width:16px; height:16px; border-radius:4px; border:1.5px solid var(--border-strong);
+    flex:0 0 16px; display:grid; place-items:center; font-size:10px; color:transparent; background:var(--surface);
+  }
+  .cbox.on{background:var(--accent); border-color:var(--accent); color:var(--on-accent)}
+  .prow .ptexts{flex:1; min-width:0}
+  .prow .pline1{display:flex; align-items:center; gap:6px; min-width:0}
+  .prow .plabel{font-family:'Cascadia Mono',Consolas,monospace; font-size:11.5px; font-weight:700; color:var(--text-2); flex:0 0 auto}
+  .prow.sel .plabel{color:var(--accent)}
+  .prow .ptitle{font-size:12.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .prow .pmeta{font-size:11px; margin-top:2px; display:flex; align-items:center; gap:6px}
+  .prow .pmeta .st-ok{color:var(--success)} .prow .pmeta .st-bad{color:var(--danger)} .prow .pmeta .st-none{color:var(--text-3)}
+  .prow .pscore{font-size:12px; color:var(--text-2); font-variant-numeric:tabular-nums; flex:0 0 auto}
+  .star{font-size:13px; color:var(--border-strong); flex:0 0 auto; width:18px; text-align:center}
+  .star.on{color:#E0A100}
+  [data-theme="dark"] .star.on{color:#FBBF24}
+
+  .batchbar{
+    margin-top:8px; display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius:8px;
+    background:var(--accent-soft); border:1px solid var(--accent);
+  }
+  .batchbar .btxt{font-size:12px; font-weight:600; color:var(--accent); flex:1}
+
+  .pane-mid{min-width:0; min-height:0; padding:14px 14px 14px 16px; display:flex; flex-direction:column}
+  .statement{
+    flex:1; min-height:0; overflow:hidden; background:var(--surface); border:1px solid var(--border);
+    border-radius:10px; padding:18px 20px; box-shadow:var(--shadow);
+  }
+  .stmt-title{font-size:19px; font-weight:700; letter-spacing:-.2px}
+  .stmt-meta{font-size:12px; color:var(--text-2); margin-top:6px; display:flex; flex-wrap:wrap; gap:4px 0}
+  .stmt-meta .dot{padding:0 6px; color:var(--text-3)}
+  .stmt-hr{height:1px; background:var(--border); margin:13px 0 14px}
+  .stmt-body{font-size:13px; line-height:1.8; color:var(--text)}
+  .stmt-body p{margin:0 0 10px}
+  .stmt-body .h{font-size:13px; font-weight:700; margin:15px 0 6px}
+  .stmt-body code{font-family:'Cascadia Mono',Consolas,monospace; font-size:12px; background:var(--surface-alt); border:1px solid var(--border); border-radius:4px; padding:1px 5px}
+  .stmt-body pre{
+    font-family:'Cascadia Mono',Consolas,monospace; font-size:12px; line-height:1.65;
+    background:var(--code-bg); border:1px solid var(--code-border); border-radius:8px;
+    padding:10px 12px; margin:6px 0 4px; white-space:pre-wrap; color:var(--text);
+  }
+  .stmt-body .sample-label{display:flex; align-items:center; gap:8px; font-size:11px; color:var(--text-3); margin-top:4px}
+  .stmt-body .sample-label .copy{margin-left:auto; color:var(--text-3); font-size:11px}
+
+  .pane-right{min-width:0; min-height:0; display:flex; flex-direction:column; gap:9px; padding:14px 20px 12px 12px}
+  .rtool{display:flex; align-items:center; gap:8px}
+  .rtool .combo{width:186px}
+  .editor-card{flex:1.0; min-height:0; padding:0; overflow:hidden; display:flex; flex-direction:column}
+  .editor{flex:1; min-height:0; display:flex; background:var(--code-bg); border-radius:10px; overflow:hidden}
+  .gutter{
+    flex:0 0 42px; padding:9px 8px 0 0; text-align:right; font-family:'Cascadia Mono',Consolas,monospace;
+    font-size:12px; line-height:1.45; color:var(--text-3); user-select:none; background:var(--code-bg);
+  }
+  .gutter div.cur{color:var(--accent); font-weight:700}
+  .code{
+    flex:1; min-width:0; padding:9px 12px 6px 4px; font-family:'Cascadia Mono',Consolas,monospace;
+    font-size:12px; line-height:1.45; color:var(--text); white-space:pre; overflow:hidden;
+  }
+  .code .kw{color:var(--kw)} .code .st{color:var(--str)} .code .cm{color:var(--cmt); font-style:italic} .code .nm{color:var(--num)}
+  .code .cline{display:block; margin:0 -12px 0 -4px; padding:0 12px 0 4px; background:var(--current-line)}
+
+  .ractions{display:flex; align-items:center; gap:8px}
+  .judge{flex:1.13; min-height:0; padding:13px 14px; display:flex; flex-direction:column; gap:9px; overflow:hidden}
+  .judge-head{display:flex; align-items:center; gap:9px}
+  .judge-title{font-size:13px; font-weight:700}
+  .judge-meta{font-size:11.5px; color:var(--text-2); font-variant-numeric:tabular-nums}
+  .cases{display:flex; flex-direction:column; gap:3px}
+  .case{display:flex; align-items:center; gap:8px; font-size:12px; padding:4px 8px; border-radius:6px; background:var(--surface-alt)}
+  .case .cname{color:var(--text-2); flex:1}
+  .case .ctime{color:var(--text-3); font-size:11px; font-variant-numeric:tabular-nums}
+  .diff{border:1px solid var(--border); border-radius:8px; padding:9px 10px; background:var(--surface-alt); display:flex; flex-direction:column; gap:7px}
+  .diff .dlabel{font-size:11px; color:var(--text-3); margin-bottom:3px}
+  .diff .mono{font-family:'Cascadia Mono',Consolas,monospace; font-size:12px; background:var(--code-bg); border:1px solid var(--code-border); border-radius:6px; padding:6px 8px; color:var(--text); white-space:pre-wrap}
+  .diff .mono.bad{color:var(--danger); border-color:var(--danger)}
+  .diff .mono.ok{color:var(--success); border-color:var(--border)}
+  .diff .two{display:grid; grid-template-columns:1fr 1fr; gap:8px}
+
+  .queuebar{
+    flex:0 0 40px; margin:0 20px 10px; display:flex; align-items:center; gap:12px;
+    padding:0 12px; border-radius:10px; background:var(--accent-soft); border:1px solid var(--accent);
+  }
+  .queuebar .qtext{font-size:12px; font-weight:600; color:var(--accent); white-space:nowrap}
+  .queuebar .prog{max-width:96px; flex:0 0 96px}
+  .queuebar .qitems{display:flex; align-items:center; gap:10px; font-size:12px; color:var(--text-2); overflow:hidden; white-space:nowrap}
+  .queuebar .qitems b{font-weight:600}
+
+  /* ---------------- records ---------------- */
+  #page-records .page-pad{display:flex; flex-direction:column; gap:14px}
+  .rtabs{display:flex; gap:0}
+  .seg{display:inline-flex; gap:2px; padding:3px; border:1px solid var(--border); border-radius:9px; background:var(--surface-alt)}
+  .seg button{
+    height:28px; padding:0 14px; border:none; border-radius:6px; background:transparent; cursor:pointer;
+    font:inherit; font-size:12px; font-weight:500; color:var(--text-2);
+  }
+  .seg button:hover{color:var(--text)}
+  .seg button.on{background:var(--surface); color:var(--text); font-weight:700; box-shadow:var(--shadow)}
+  .rtab-panel{display:none; flex-direction:column; gap:14px; min-height:0}
+  .rtab-panel.on{display:flex}
+  .table-card{padding:0; overflow:hidden; display:flex; flex-direction:column; max-height:620px}
+  .thead,.trow{display:grid; grid-template-columns:132px minmax(0,1fr) 88px 56px 102px 64px; align-items:center; gap:10px; padding:0 16px}
+  .thead{height:38px; font-size:11px; color:var(--text-3); border-bottom:1px solid var(--border); background:var(--surface-alt)}
+  .trow{height:42px; border-bottom:1px solid var(--border); font-size:12.5px; cursor:pointer}
+  .trow:hover{background:var(--hover)}
+  .trow:last-child{border-bottom:none}
+  .trow .ttime{font-size:11.5px; color:var(--text-2); font-variant-numeric:tabular-nums}
+  .trow .tname{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .trow .tname .plabel{font-family:'Cascadia Mono',Consolas,monospace; font-size:11px; color:var(--text-3); margin-right:6px}
+  .trow .tscore{font-weight:600; font-variant-numeric:tabular-nums; text-align:right}
+  .trow .tcomp{font-size:11.5px; color:var(--text-2)}
+  .trow .ttime2{font-size:11.5px; color:var(--text-2); text-align:right; font-variant-numeric:tabular-nums}
+  .thead .tscore{text-align:right}
+  .thead .ttime2{text-align:right}
+  .tfoot{padding:9px 16px; font-size:11px; color:var(--text-3); border-top:1px solid var(--border); display:flex}
+  .stats-grid{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px}
+  .stats-cols{display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:14px; align-items:start}
+  .stat-row{display:flex; align-items:center; gap:12px; padding:7px 0}
+  .stat-row .sname{font-size:12.5px; font-weight:600; width:140px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .stat-row .prog{flex:1}
+  .stat-row .scount{font-size:12px; color:var(--text-2); width:56px; text-align:right; font-variant-numeric:tabular-nums}
+  .stat-row .spct{font-size:12px; font-weight:600; width:40px; text-align:right; font-variant-numeric:tabular-nums}
+  .chart{height:172px; display:flex; align-items:flex-end; gap:14px; padding:10px 6px 0}
+  .bargrp{flex:1; display:flex; flex-direction:column; align-items:center; gap:6px; height:100%; justify-content:flex-end}
+  .barval{font-size:11px; color:var(--text-2); font-variant-numeric:tabular-nums}
+  .bar{width:70%; max-width:38px; border-radius:5px 5px 2px 2px; background:var(--accent); opacity:.85}
+  .bar.today{background:var(--accent); opacity:1}
+  .barlabel{font-size:11px; color:var(--text-3)}
+  .logbox{
+    height:560px; background:var(--code-bg); border:1px solid var(--code-border); border-radius:8px;
+    padding:12px 14px; font-family:'Cascadia Mono',Consolas,monospace; font-size:11.5px; line-height:1.8;
+    color:var(--text-2); overflow:hidden; white-space:pre;
+  }
+  .logbox .lvI{color:var(--info)} .logbox .lvW{color:var(--warning)} .logbox .lvl0{color:var(--text-3)}
+
+  /* ---------------- settings ---------------- */
+  .settings-scroll{flex:1; min-height:0; overflow:auto; padding:16px 28px 14px; display:flex; flex-direction:column; gap:12px}
+  .set-card{padding:13px 18px}
+  .set-card .ctitle{font-size:14px; font-weight:700}
+  .set-card .csub{font-size:12px; color:var(--text-3); margin-top:1px; margin-bottom:2px}
+  .frow{display:flex; align-items:center; gap:14px; padding:5px 0; border-top:1px solid var(--border)}
+  .frow:first-of-type{border-top:1px solid var(--border)}
+  .frow .flabel{width:168px; flex:0 0 168px; font-size:12.5px; color:var(--text-2)}
+  .frow .fctrl{display:flex; align-items:center; gap:8px; flex:1; min-width:0}
+  .frow .fhint{font-size:11.5px; color:var(--text-3); margin-left:2px}
+  .fwide{width:380px}
+  .fmid{width:220px}
+  .fnum{width:120px}
+  .switch{width:36px; height:20px; border-radius:10px; background:var(--track); position:relative; flex:0 0 36px; cursor:pointer}
+  .switch::after{content:''; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:var(--surface); border:1px solid var(--border-strong); transition:all .15s}
+  .switch.on{background:var(--accent)} .switch.on::after{left:18px; border-color:transparent}
+  .set-two{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px}
+  .savebar{
+    flex:0 0 64px; display:flex; align-items:center; gap:12px; padding:0 28px;
+    background:var(--surface); border-top:1px solid var(--border);
+  }
+  .savebar .shint{font-size:12px; color:var(--text-2)}
+
+  /* preview helper (hidden in screenshots) */
+  .hint-bar{position:fixed; right:14px; bottom:14px; z-index:9; display:flex; gap:8px; align-items:center;
+    background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:6px 8px; box-shadow:0 4px 16px rgba(15,23,42,.12)}
+  .hint-bar button{font:inherit; font-size:11px; border:1px solid var(--border); background:var(--surface-alt); color:var(--text-2); border-radius:6px; height:26px; padding:0 8px; cursor:pointer}
+  .hint-bar button.on{background:var(--accent-soft); color:var(--accent); border-color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- ======================= TOP BAR ======================= -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">&lt;/&gt;</div>
+      <div><span class="brand-name">PTA AI Resolver</span><span class="brand-ver">v0.3</span></div>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button class="tab on" data-page="workbench">工作台</button>
+      <button class="tab" data-page="solver">题库</button>
+      <button class="tab" data-page="records">记录</button>
+      <button class="tab" data-page="settings">设置</button>
+    </nav>
+    <div class="top-right">
+      <div class="sync-pill"><span class="sync-dot"></span>已同步 · 2 分钟前</div>
+      <button class="avatar-btn" title="账号"><span class="avatar">雪</span><span class="avatar-name">Snowmelt-Luna</span></button>
+      <button class="icon-btn" id="themeBtn" title="切换亮/暗">◐</button>
+    </div>
+  </header>
+
+  <!-- ======================= WORKBENCH ======================= -->
+  <main class="page active" id="page-workbench">
+    <div class="page-pad">
+      <div class="page-head">
+        <div>
+          <h1>工作台</h1>
+          <p>继续未完成的题目集 · 数据来自 PTA 实时同步</p>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn">刷新数据</button>
+      </div>
+
+      <div class="metrics">
+        <div class="card metric"><div class="mlabel">已通过</div><div class="mval">472<small>/ 644 题</small></div><div class="mhint">全部题目集 · 73% 完成</div></div>
+        <div class="card metric"><div class="mlabel">已尝试</div><div class="mval">501</div><div class="mhint">含未通过 9 题</div></div>
+        <div class="card metric"><div class="mlabel">待修正</div><div class="mval">9</div><div class="mhint">尚未满分 · 可一键筛选</div></div>
+        <div class="card metric"><div class="mlabel">今日提交</div><div class="mval">12</div><div class="mhint">累计 742 条判题记录</div></div>
+      </div>
+
+      <div class="wb-cols">
+        <div class="wb-main">
+          <section class="card">
+            <div class="row"><span class="eyebrow">继续学习</span><span class="spacer"></span><span class="pill accent">进行中</span></div>
+            <div class="cont-title">循环结构</div>
+            <div class="cont-sub">浙江大学 · 编程题 · 截止 12-31 23:59</div>
+            <div class="prog-line"><div class="prog thick"><i style="width:75%"></i></div><span class="pct">75%</span></div>
+            <div class="counts"><span>已通过 <b class="ok">30</b></span><span class="sep">·</span><span>未通过 <b class="bad">3</b></span><span class="sep">·</span><span>未作答 <b>7</b></span><span class="sep">·</span><span>共 40 题</span></div>
+            <div class="next-box">
+              <span class="eyebrow">下一题</span>
+              <span class="label">7-5</span>
+              <span class="ntitle">求交错序列前N项和</span>
+              <span class="nscore">12 分</span>
+              <span class="spacer"></span>
+              <button class="btn primary">继续做题</button>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="row"><span class="eyebrow">全部题目集</span><span class="pill sm muted">8 个</span><span class="spacer"></span><button class="btn ghost small">管理</button></div>
+            <div style="margin-top:4px">
+              <div class="setrow done">
+                <span class="bar"></span>
+                <div style="flex:1;min-width:0"><div class="sname">分支结构20261007</div><div class="smeta">已结束 · 编程题</div></div>
+                <div class="prog ok sbar"><i style="width:100%"></i></div>
+                <span class="scount">89 / 89</span><span class="spct">100%</span>
+              </div>
+              <div class="setrow doing">
+                <span class="bar"></span>
+                <div style="flex:1;min-width:0"><div class="sname">循环结构</div><div class="smeta">进行中 · 截止 12-31</div></div>
+                <div class="prog sbar"><i style="width:75%"></i></div>
+                <span class="scount">30 / 40</span><span class="spct">75%</span>
+              </div>
+              <div class="setrow doing">
+                <span class="bar"></span>
+                <div style="flex:1;min-width:0"><div class="sname">数组与字符串</div><div class="smeta">进行中 · 编程题</div></div>
+                <div class="prog sbar"><i style="width:72%"></i></div>
+                <span class="scount">18 / 25</span><span class="spct">72%</span>
+              </div>
+              <div class="setrow doing">
+                <span class="bar"></span>
+                <div style="flex:1;min-width:0"><div class="sname">函数与递归</div><div class="smeta">进行中 · 编程题</div></div>
+                <div class="prog sbar"><i style="width:64%"></i></div>
+                <span class="scount">9 / 14</span><span class="spct">64%</span>
+              </div>
+              <div class="setrow">
+                <span class="bar"></span>
+                <div style="flex:1;min-width:0"><div class="sname">指针与链表</div><div class="smeta">未开始 · 编程题</div></div>
+                <div class="prog sbar"><i style="width:0%"></i></div>
+                <span class="scount">0 / 16</span><span class="spct">0%</span>
+              </div>
+            </div>
+            <div class="more-link">还有 3 个题目集…</div>
+          </section>
+        </div>
+
+        <div class="wb-side">
+          <section class="card">
+            <div class="row"><span class="eyebrow">最近提交</span><span class="spacer"></span><span class="tiny muted">最近 6 条</span></div>
+            <div style="margin-top:2px">
+              <div class="subrow"><span class="pill ok sm">已通过</span><span class="stitle">求交错序列前N项和</span><span class="stime">2 分钟前</span><span class="sscore">12</span></div>
+              <div class="subrow"><span class="pill bad sm">未通过</span><span class="stitle">判断三角矩阵</span><span class="stime">18 分钟前</span><span class="sscore">8</span></div>
+              <div class="subrow"><span class="pill ok sm">已通过</span><span class="stitle">求平方根序列前N项和</span><span class="stime">25 分钟前</span><span class="sscore">15</span></div>
+              <div class="subrow"><span class="pill ok sm">已通过</span><span class="stitle">统计数字字符个数</span><span class="stime">1 小时前</span><span class="sscore">10</span></div>
+              <div class="subrow"><span class="pill bad sm">未通过</span><span class="stitle">找鞍点</span><span class="stime">1 小时前</span><span class="sscore">6</span></div>
+              <div class="subrow"><span class="pill ok sm">已通过</span><span class="stitle">求简单交错序列前N项和</span><span class="stime">昨天</span><span class="sscore">15</span></div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="row"><span class="eyebrow">运行队列</span><span class="spacer"></span><span class="pill accent sm">运行中</span></div>
+            <div class="qprogress"><div class="prog"><i style="width:37%"></i></div><span class="tiny muted">3 / 8 完成</span></div>
+            <div class="qrow"><span class="qcode qs-done">7-5</span><span class="qtitle">求交错序列前N项和</span><span class="qs-done">✓ 通过</span></div>
+            <div class="qrow"><span class="qcode qs-done">7-6</span><span class="qtitle">求给定精度的简单交错序列部分和</span><span class="qs-done">✓ 通过</span></div>
+            <div class="qrow"><span class="qcode qs-fail">7-7</span><span class="qtitle">输出整数各位数字</span><span class="qs-fail">✗ 未通过</span></div>
+            <div class="qrow"><span class="qcode qs-run">7-8</span><span class="qtitle">找出最小值</span><span class="qs-run">● 解题中</span></div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ======================= SOLVER ======================= -->
+  <main class="page" id="page-solver">
+    <div class="solver-top">
+      <div class="solver-row1">
+        <h1>题库</h1>
+        <div class="combo" style="width:250px"><span>循环结构</span><span class="caret">▾</span></div>
+        <span class="spacer"></span>
+        <div class="search"><span class="sicon">⌕</span><input placeholder="搜索题号或标题"/></div>
+        <button class="btn">刷新</button>
+      </div>
+      <div class="solver-row2">
+        <div class="prog"><i style="width:75%"></i></div>
+        <span class="stext">已通过 30/40 · 未通过 3 · 未作答 7（75%）</span>
+        <span class="spacer"></span>
+        <span class="tiny muted">状态同步于 2 分钟前</span>
+      </div>
+    </div>
+
+    <div class="panes">
+      <!-- left -->
+      <aside class="pane-left">
+        <div class="chips">
+          <button class="chip on">全部</button>
+          <button class="chip">未作答</button>
+          <button class="chip">未通过</button>
+          <button class="chip">已通过</button>
+          <button class="chip">已收藏</button>
+        </div>
+        <div class="plist">
+          <div class="prow"><span class="cbox"></span><div class="ptexts"><div class="pline1"><span class="plabel">7-1</span><span class="ptitle">求交错序列前N项和</span></div><div class="pmeta"><span class="st-ok">已通过</span><span class="sep">·</span><span>15 分</span></div></div><span class="pscore">15</span><span class="star on">★</span></div>
+          <div class="prow"><span class="cbox"></span><div class="ptexts"><div class="pline1"><span class="plabel">7-2</span><span class="ptitle">输出整数各位数字</span></div><div class="pmeta"><span class="st-ok">已通过</span><span class="sep">·</span><span>15 分</span></div></div><span class="pscore">15</span><span class="star">☆</span></div>
+          <div class="prow"><span class="cbox on">✓</span><div class="ptexts"><div class="pline1"><span class="plabel">7-3</span><span class="ptitle">判断三角矩阵</span></div><div class="pmeta"><span class="st-bad">未通过</span><span class="sep">·</span><span>12 分</span></div></div><span class="pscore">12</span><span class="star">☆</span></div>
+          <div class="prow"><span class="cbox on">✓</span><div class="ptexts"><div class="pline1"><span class="plabel">7-4</span><span class="ptitle">求平方根序列前N项和</span></div><div class="pmeta"><span class="st-bad">未通过</span><span class="sep">·</span><span>12 分</span></div></div><span class="pscore">12</span><span class="star on">★</span></div>
+          <div class="prow sel"><span class="cbox"></span><div class="ptexts"><div class="pline1"><span class="plabel">7-5</span><span class="ptitle">找鞍点</span></div><div class="pmeta"><span class="st-none">未作答</span><span class="sep">·</span><span>12 分</span></div></div><span class="pscore">12</span><span class="star">☆</span></div>
+          <div class="prow"><span class="cbox"></span><div class="ptexts"><div class="pline1"><span class="plabel">7-6</span><span class="ptitle">求给定精度的简单交错序列部分和</span></div><div class="pmeta"><span class="st-none">未作答</span><span class="sep">·</span><span>10 分</span></div></div><span class="pscore">10</span><span class="star">☆</span></div>
+          <div class="prow"><span class="cbox"></span><div class="ptexts"><div class="pline1"><span class="plabel">7-7</span><span class="ptitle">找出最小值</span></div><div class="pmeta"><span class="st-none">未作答</span><span class="sep">·</span><span>10 分</span></div></div><span class="pscore">10</span><span class="star">☆</span></div>
+          <div class="prow"><span class="cbox"></span><div class="ptexts"><div class="pline1"><span class="plabel">7-8</span><span class="ptitle">输出数组元素</span></div><div class="pmeta"><span class="st-none">未作答</span><span class="sep">·</span><span>10 分</span></div></div><span class="pscore">10</span><span class="star">☆</span></div>
+        </div>
+        <div class="batchbar">
+          <span class="btxt">已选 2 题</span>
+          <button class="btn primary small">解题选中</button>
+          <button class="btn ghost small">清除</button>
+        </div>
+      </aside>
+
+      <!-- middle: statement -->
+      <section class="pane-mid">
+        <div class="statement">
+          <div class="stmt-title">7-5 找鞍点</div>
+          <div class="stmt-meta">
+            <span>12 分</span><span class="dot">·</span><span>时间限制 400 ms</span><span class="dot">·</span><span>内存限制 64 MB</span>
+            <span class="dot">·</span><span>通过率 57%</span><span class="dot">·</span><span>未作答</span>
+          </div>
+          <div class="stmt-hr"></div>
+          <div class="stmt-body">
+            <p>一个矩阵元素的“鞍点”是指该位置上的元素值在该行上最大、在该列上最小。</p>
+            <p>本题要求编写程序，求一个给定的 <code>n</code> 阶方阵的鞍点。</p>
+            <div class="h">输入格式</div>
+            <p>输入第一行给出一个正整数 <code>n</code>（1 ≤ n ≤ 6）。随后 n 行，每行给出 n 个整数，其间以空格分隔。</p>
+            <div class="h">输出格式</div>
+            <p>输出在一行中按照“行下标 列下标”（下标从 0 开始）的格式输出鞍点的位置。如果鞍点不存在，输出 <code>NONE</code>。题目保证给出的矩阵至多存在一个鞍点。</p>
+            <div class="h">输入样例</div>
+            <pre>4
+1 7 4 1
+4 8 3 6
+1 6 1 2
+0 7 8 9</pre>
+            <div class="h">输出样例</div>
+            <pre>2 1</pre>
+            <div class="h">提示</div>
+            <p>行最大值可能不唯一；此时需检查每个最大值是否为所在列的最小值。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- right: editor + judge -->
+      <section class="pane-right">
+        <div class="rtool">
+          <div class="combo"><span>Python 3 (python3)</span><span class="caret">▾</span></div>
+          <span class="spacer"></span>
+          <button class="btn primary">解题</button>
+        </div>
+
+        <div class="card editor-card">
+          <div class="editor">
+            <div class="gutter">
+              <div>1</div><div>2</div><div>3</div><div>4</div><div>5</div><div>6</div><div>7</div><div>8</div><div class="cur">9</div><div>10</div><div>11</div><div>12</div><div>13</div><div>14</div>
+            </div>
+            <div class="code"><span class="kw">import</span> sys
+
+<span class="kw">def</span> <span class="nm">main</span>() -&gt; <span class="kw">None</span>:
+    data = list(<span class="kw">map</span>(<span class="kw">int</span>, sys.stdin.<span class="nm">read</span>().<span class="nm">split</span>()))
+    n, vals = data[<span class="nm">0</span>], data[<span class="nm">1</span>:]
+    m = [vals[i * n:(i + <span class="nm">1</span>) * n] <span class="kw">for</span> i <span class="kw">in</span> <span class="kw">range</span>(n)]
+    <span class="kw">for</span> i <span class="kw">in</span> <span class="kw">range</span>(n):
+        col = m[i].<span class="nm">index</span>(<span class="kw">max</span>(m[i]))
+<span class="cline">        <span class="kw">if</span> m[i][col] == <span class="kw">min</span>(r[col] <span class="kw">for</span> r <span class="kw">in</span> m):</span>
+            <span class="kw">print</span>(i, col); <span class="kw">return</span>
+    <span class="kw">print</span>(<span class="st">"NONE"</span>)
+
+<span class="kw">if</span> __name__ == <span class="st">"__main__"</span>:
+    <span class="nm">main</span>()</div>
+          </div>
+        </div>
+
+        <div class="ractions">
+          <button class="btn">在线调试</button>
+          <button class="btn primary">提交到 PTA</button>
+          <span class="spacer"></span>
+          <button class="btn ghost small">清空</button>
+        </div>
+
+        <div class="card judge">
+          <div class="judge-head">
+            <span class="pill bad">未通过</span>
+            <span class="judge-title">答案错误</span>
+            <span class="spacer"></span>
+            <span class="judge-meta">8 / 12 分 · 14 ms · 3.1 MB</span>
+          </div>
+          <div class="cases">
+            <div class="case"><span class="cname">样例 1</span><span class="pill ok sm">通过</span><span class="ctime">11 ms</span></div>
+            <div class="case"><span class="cname">样例 2</span><span class="pill ok sm">通过</span><span class="ctime">12 ms</span></div>
+            <div class="case"><span class="cname">测试点 3</span><span class="pill bad sm">答案错误</span><span class="ctime">14 ms</span></div>
+          </div>
+          <div class="diff">
+            <div>
+              <div class="dlabel">失败用例输入</div>
+              <div class="mono">3
+1 2 3
+4 5 6
+7 8 9</div>
+            </div>
+            <div class="two">
+              <div><div class="dlabel">期望输出</div><div class="mono ok">2 2</div></div>
+              <div><div class="dlabel">实际输出</div><div class="mono bad">NONE</div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="queuebar">
+      <span class="qtext">运行中 3 / 8</span>
+      <div class="prog"><i style="width:37%"></i></div>
+      <div class="qitems">
+        <span><b>7-1</b> <span class="qs-done">✓</span></span>
+        <span><b>7-2</b> <span class="qs-done">✓</span></span>
+        <span><b>7-3</b> <span class="qs-done">✓</span></span>
+        <span><b>7-4</b> <span class="qs-fail">✗</span></span>
+        <span><b>7-5</b> <span class="qs-run">●</span></span>
+        <span><b>7-6</b> <span class="qs-wait">○</span></span>
+      </div>
+      <span class="spacer"></span>
+      <button class="btn ghost small">取消全部</button>
+    </div>
+  </main>
+
+  <!-- ======================= RECORDS ======================= -->
+  <main class="page" id="page-records">
+    <div class="page-pad">
+      <div class="page-head">
+        <div>
+          <h1>记录</h1>
+          <p>判题历史、统计与运行日志</p>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn">同步官方记录</button>
+        <button class="btn">刷新</button>
+      </div>
+
+      <div class="rtabs">
+        <div class="seg" id="recordTabs">
+          <button class="on" data-tab="history">判题历史</button>
+          <button data-tab="stats">统计</button>
+          <button data-tab="logs">运行日志</button>
+        </div>
+      </div>
+
+      <!-- history -->
+      <div class="rtab-panel on" id="rtab-history">
+        <div class="card table-card">
+          <div class="thead"><span>时间</span><span>题目</span><span>状态</span><span class="tscore">得分</span><span>编译器</span><span class="ttime2">耗时</span></div>
+          <div class="trow"><span class="ttime">12-26 18:02</span><span class="tname"><span class="plabel">7-5</span>求交错序列前N项和</span><span><span class="pill ok sm">已通过</span></span><span class="tscore">12</span><span class="tcomp">Python 3</span><span class="ttime2">14 ms</span></div>
+          <div class="trow"><span class="ttime">12-26 17:46</span><span class="tname"><span class="plabel">7-3</span>判断三角矩阵</span><span><span class="pill bad sm">答案错误</span></span><span class="tscore">8</span><span class="tcomp">Python 3</span><span class="ttime2">13 ms</span></div>
+          <div class="trow"><span class="ttime">12-26 17:39</span><span class="tname"><span class="plabel">7-4</span>求平方根序列前N项和</span><span><span class="pill ok sm">已通过</span></span><span class="tscore">15</span><span class="tcomp">C (gcc)</span><span class="ttime2">4 ms</span></div>
+          <div class="trow"><span class="ttime">12-26 17:31</span><span class="tname"><span class="plabel">7-4</span>求平方根序列前N项和</span><span><span class="pill ok sm">已通过</span></span><span class="tscore">15</span><span class="tcomp">Python 3</span><span class="ttime2">21 ms</span></div>
+          <div class="trow"><span class="ttime">12-26 17:20</span><span class="tname"><span class="plabel">7-2</span>输出整数各位数字</span><span><span class="pill ok sm">已通过</span></span><span class="tscore">10</span><span class="tcomp">Python 3</span><span class="ttime2">12 ms</span></div>
+          <div class="trow"><span class="ttime">12-26 17:02</span><span class="tname"><span class="plabel">7-7</span>输出数组元素</span><span><span class="pill bad sm">编译错误</span></span><span class="tscore">0</span><span class="tcomp">C++ (g++)</span><span class="ttime2">—</span></div>
+          <div class="trow"><span class="ttime">12-26 16:55</span><span class="tname"><span class="plabel">7-1</span>求交错序列前N项和</span><span><span class="pill ok sm">已通过</span></span><span class="tscore">15</span><span class="tcomp">Python 3</span><span class="ttime2">13 ms</span></div>
+          <div class="trow"><span class="ttime">12-25 21:18</span><span class="tname"><span class="plabel">7-6</span>找出最小值</span><span><span class="pill warn sm">部分得分</span></span><span class="tscore">12</span><span class="tcomp">Go (go)</span><span class="ttime2">6 ms</span></div>
+          <div class="trow"><span class="ttime">12-25 21:05</span><span class="tname"><span class="plabel">7-8</span>统计数字字符个数</span><span><span class="pill ok sm">已通过</span></span><span class="tscore">10</span><span class="tcomp">Python 3</span><span class="ttime2">11 ms</span></div>
+          <div class="trow"><span class="ttime">12-25 20:58</span><span class="tname"><span class="plabel">7-3</span>判断三角矩阵</span><span><span class="pill bad sm">答案错误</span></span><span class="tscore">8</span><span class="tcomp">C (gcc)</span><span class="ttime2">5 ms</span></div>
+          <div class="trow"><span class="ttime">12-25 20:44</span><span class="tname"><span class="plabel">7-5</span>找鞍点</span><span><span class="pill ok sm">已通过</span></span><span class="tscore">12</span><span class="tcomp">Python 3</span><span class="ttime2">15 ms</span></div>
+          <div class="trow"><span class="ttime">12-25 20:31</span><span class="tname"><span class="plabel">7-6</span>找出最小值</span><span><span class="pill bad sm">答案错误</span></span><span class="tscore">6</span><span class="tcomp">Python 3</span><span class="ttime2">13 ms</span></div>
+          <div class="tfoot"><span>共 742 条 · 显示最近 200 条 · 点击任意行查看用例详情</span></div>
+        </div>
+      </div>
+
+      <!-- stats -->
+      <div class="rtab-panel" id="rtab-stats">
+        <div class="stats-grid">
+          <div class="card metric"><div class="mlabel">总提交</div><div class="mval">742</div><div class="mhint">全部题目集累计</div></div>
+          <div class="card metric"><div class="mlabel">通过提交</div><div class="mval">563</div><div class="mhint">判定为 ACCEPTED 的提交数</div></div>
+          <div class="card metric"><div class="mlabel">通过率</div><div class="mval">75.9%</div><div class="mhint">按已判提交计算</div></div>
+          <div class="card metric"><div class="mlabel">平均分</div><div class="mval">13.4</div><div class="mhint">按已判提交计算</div></div>
+        </div>
+        <div class="stats-cols">
+          <section class="card">
+            <div class="row"><span class="eyebrow">题目集完成度</span><span class="spacer"></span><span class="pill sm muted">8 个</span></div>
+            <div style="margin-top:6px">
+              <div class="stat-row"><span class="sname">分支结构20261007</span><div class="prog ok"><i style="width:100%"></i></div><span class="scount">89 / 89</span><span class="spct">100%</span></div>
+              <div class="stat-row"><span class="sname">循环结构</span><div class="prog"><i style="width:75%"></i></div><span class="scount">30 / 40</span><span class="spct">75%</span></div>
+              <div class="stat-row"><span class="sname">数组与字符串</span><div class="prog"><i style="width:72%"></i></div><span class="scount">18 / 25</span><span class="spct">72%</span></div>
+              <div class="stat-row"><span class="sname">函数与递归</span><div class="prog"><i style="width:64%"></i></div><span class="scount">9 / 14</span><span class="spct">64%</span></div>
+              <div class="stat-row"><span class="sname">指针与链表</span><div class="prog"><i style="width:0%"></i></div><span class="scount">0 / 16</span><span class="spct">0%</span></div>
+              <div class="stat-row"><span class="sname">结构体</span><div class="prog"><i style="width:50%"></i></div><span class="scount">6 / 12</span><span class="spct">50%</span></div>
+              <div class="stat-row"><span class="sname">排序与查找</span><div class="prog"><i style="width:50%"></i></div><span class="scount">4 / 8</span><span class="spct">50%</span></div>
+              <div class="stat-row"><span class="sname">综合练习</span><div class="prog"><i style="width:75%"></i></div><span class="scount">18 / 24</span><span class="spct">75%</span></div>
+            </div>
+          </section>
+          <section class="card">
+            <div class="row"><span class="eyebrow">最近 7 天提交</span><span class="spacer"></span><span class="tiny muted">2026-12-20 ~ 12-26</span></div>
+            <div class="chart">
+              <div class="bargrp"><span class="barval">62</span><div class="bar" style="height:52%"></div><span class="barlabel">12-20</span></div>
+              <div class="bargrp"><span class="barval">45</span><div class="bar" style="height:38%"></div><span class="barlabel">12-21</span></div>
+              <div class="bargrp"><span class="barval">80</span><div class="bar" style="height:67%"></div><span class="barlabel">12-22</span></div>
+              <div class="bargrp"><span class="barval">38</span><div class="bar" style="height:32%"></div><span class="barlabel">12-23</span></div>
+              <div class="bargrp"><span class="barval">96</span><div class="bar" style="height:80%"></div><span class="barlabel">12-24</span></div>
+              <div class="bargrp"><span class="barval">120</span><div class="bar" style="height:100%"></div><span class="barlabel">12-25</span></div>
+              <div class="bargrp"><span class="barval">74</span><div class="bar today" style="height:62%"></div><span class="barlabel">12-26</span></div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- logs -->
+      <div class="rtab-panel" id="rtab-logs">
+        <div class="card" style="padding:14px">
+          <div class="logbox"><span class="lvl0">18:02:11</span> <span class="lvI">INFO </span> | 解题任务开始 problem=2111827103586140206 compiler=PYTHON3
+<span class="lvl0">18:02:11</span> <span class="lvI">INFO </span> | 第 1 轮：调用模型生成代码…
+<span class="lvl0">18:02:18</span> <span class="lvI">INFO </span> | 在线调试 2 个样例：样例 1 通过，样例 2 未通过
+<span class="lvl0">18:02:18</span> <span class="lvI">INFO </span> | 第 2 轮：根据失败用例回灌修复…
+<span class="lvl0">18:02:26</span> <span class="lvI">INFO </span> | 全部 2 个样例在 PTA 在线调试通过
+<span class="lvl0">18:02:30</span> <span class="lvI">INFO </span> | 正式提交 submission=2136901140524101888
+<span class="lvl0">18:02:31</span> <span class="lvI">INFO </span> | 判题结果 ACCEPTED score=12 time=0.014s
+<span class="lvl0">18:02:31</span> <span class="lvlI">INFO </span> | 进度已更新：循环结构 30/40</div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ======================= SETTINGS ======================= -->
+  <main class="page" id="page-settings">
+    <div class="settings-scroll">
+      <div class="page-head">
+        <div>
+          <h1>设置</h1>
+          <p>模型、解题与账号 · 修改后点击底部保存生效</p>
+        </div>
+      </div>
+
+      <section class="card set-card">
+        <div class="ctitle">模型与连接</div>
+        <div class="csub">OpenAI 兼容接口 · API Key 由 Windows DPAPI 加密保存</div>
+        <div class="frow">
+          <span class="flabel">服务商预设</span>
+          <div class="fctrl">
+            <div class="combo fmid"><span>DeepSeek</span><span class="caret">▾</span></div>
+            <button class="btn">测试连接</button>
+            <span class="pill ok sm">连接正常 · 0.9s</span>
+          </div>
+        </div>
+        <div class="frow"><span class="flabel">Base URL</span><div class="fctrl"><div class="input fwide" style="display:flex;align-items:center">https://api.deepseek.com/v1</div></div></div>
+        <div class="frow"><span class="flabel">模型</span><div class="fctrl"><div class="input fmid" style="display:flex;align-items:center">deepseek-chat</div><span class="fhint">支持视觉输入，可用于含图片题面</span></div></div>
+        <div class="frow"><span class="flabel">API Key</span><div class="fctrl"><div class="input fwide" style="display:flex;align-items:center;color:var(--text-3)">已保存（留空则不修改）</div><span class="fhint">不回显明文</span></div></div>
+      </section>
+
+      <section class="card set-card">
+        <div class="ctitle">解题</div>
+        <div class="csub">验证走 PTA 在线调试（不计分、与评测机同环境、不依赖本机编译器）</div>
+        <div class="frow">
+          <span class="flabel">默认语言</span>
+          <div class="fctrl"><div class="combo fmid"><span>Python 3 (python3)</span><span class="caret">▾</span></div><span class="fhint">语言列表取自题目集实际开放的 36 个编译器</span></div>
+        </div>
+        <div class="frow">
+          <span class="flabel">AI 并发</span>
+          <div class="fctrl"><div class="input fnum" style="display:flex;align-items:center;justify-content:space-between">3 <span class="muted tiny">1 – 8</span></div><span class="fhint">批量解题时的并发生成数量</span></div>
+        </div>
+        <div class="frow">
+          <span class="flabel">最大修复轮次</span>
+          <div class="fctrl"><div class="input fnum" style="display:flex;align-items:center;justify-content:space-between">3 <span class="muted tiny">1 – 10</span></div><span class="fhint">在线调试失败后回灌重试的次数</span></div>
+        </div>
+        <div class="frow">
+          <span class="flabel">调试超时</span>
+          <div class="fctrl"><div class="input fnum" style="display:flex;align-items:center;justify-content:space-between">25 <span class="muted tiny">秒</span></div><span class="fhint">等待在线调试结果的最长时间</span></div>
+        </div>
+        <div class="frow">
+          <span class="flabel">提交间隔</span>
+          <div class="fctrl"><div class="input fnum" style="display:flex;align-items:center;justify-content:space-between">1.5 <span class="muted tiny">秒</span></div><span class="fhint">提交与调试之间的最小间隔，避免触发平台限频</span></div>
+        </div>
+      </section>
+
+      <div class="set-two">
+        <section class="card set-card">
+          <div class="ctitle">外观</div>
+          <div class="csub">切换后立即预览，保存后持久化</div>
+          <div class="frow" style="border-top:none">
+            <span class="flabel" style="width:96px;flex:0 0 96px">主题</span>
+            <div class="fctrl">
+              <div class="seg" id="themeSeg">
+                <button data-theme-val="AUTO">跟随系统</button>
+                <button data-theme-val="LIGHT" class="on">浅色</button>
+                <button data-theme-val="DARK">深色</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="card set-card">
+          <div class="ctitle">账号</div>
+          <div class="csub">会话由内置登录窗口获取并加密保存</div>
+          <div class="frow" style="border-top:none">
+            <div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:600">Snowmelt-Luna</div><div class="tiny muted" style="margin-top:2px">已登录 · 会话有效 · 最近同步 2 分钟前</div></div>
+            <span class="pill ok sm">已登录</span>
+            <button class="btn small">退出登录</button>
+          </div>
+        </section>
+      </div>
+    </div>
+    <div class="savebar">
+      <span class="shint">修改后点击保存生效 · 主题切换即时预览</span>
+      <span class="spacer"></span>
+      <button class="btn ghost">恢复默认</button>
+      <button class="btn primary">保存设置</button>
+    </div>
+  </main>
+</div>
+
+
+
+<script>
+  const pages = ['workbench', 'solver', 'records', 'settings'];
+  function showPage(name){
+    if(!pages.includes(name)) name = 'workbench';
+    document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + name));
+    document.querySelectorAll('#tabs .tab').forEach(t => t.classList.toggle('on', t.dataset.page === name));
+  }
+  function showTab(name){
+    document.querySelectorAll('#recordTabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+    ['history', 'stats', 'logs'].forEach(t => document.getElementById('rtab-' + t).classList.toggle('on', t === name));
+  }
+  function setTheme(mode){
+    document.documentElement.dataset.theme = mode === 'dark' ? 'dark' : 'light';
+    const seg = document.getElementById('themeSeg');
+    if (seg) seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.themeVal === (mode === 'dark' ? 'DARK' : 'LIGHT')));
+  }
+  document.querySelectorAll('#tabs .tab').forEach(t => t.addEventListener('click', () => showPage(t.dataset.page)));
+  document.querySelectorAll('#recordTabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  document.getElementById('themeBtn').addEventListener('click', () => {
+    setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  });
+  document.querySelectorAll('#themeSeg button').forEach(b => b.addEventListener('click', () => {
+    setTheme(b.dataset.themeVal === 'DARK' ? 'dark' : 'light');
+  }));
+  document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
+    c.parentElement.querySelectorAll('.chip').forEach(x => x.classList.remove('on'));
+    c.classList.add('on');
+  }));
+  document.querySelectorAll('.cbox').forEach(c => c.addEventListener('click', (e) => {
+    e.stopPropagation();
+    c.classList.toggle('on');
+    c.textContent = c.classList.contains('on') ? '✓' : '';
+  }));
+  document.querySelectorAll('.prow').forEach(r => r.addEventListener('click', () => {
+    document.querySelectorAll('.prow').forEach(x => x.classList.remove('sel'));
+    r.classList.add('sel');
+  }));
+  // initial state from hash: #page=solver&tab=stats&theme=dark
+  (function init(){
+    const raw = (location.hash || '').replace(/^#/, '');
+    const params = new URLSearchParams(raw);
+    if (params.get('theme') === 'dark') setTheme('dark'); else setTheme('light');
+    if (params.get('page')) showPage(params.get('page'));
+    else showPage('workbench');
+    if (params.get('tab')) showTab(params.get('tab'));
+  })();
+</script>
+</body>
+</html>

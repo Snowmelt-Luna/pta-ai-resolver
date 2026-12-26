@@ -1,143 +1,855 @@
-"""Main window: QFluentWidgets navigation shell with a flat, custom-painted page area."""
+"""主窗口：无边框外壳 + 顶部横栏（品牌 / 页签 / 同步状态 / 账号 / 窗口控制）。"""
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QTimer
-from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QCursor, QPainter, QPen
+from PyQt6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMenu,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
-from qfluentwidgets import FluentIcon as FIF
-from qfluentwidgets import FluentWindow, NavigationItemPosition, qconfig
-
+from app import __version__
 from app.core.coordinator import TaskCoordinator
 from app.core.events import bus
-from app.core.feedback_loop import FeedbackLoop
 from app.core.pta.client import PtaClient
 from app.core.pta.login import LoginFlow
+from app.core.pta.runner import PtaRunner
 from app.core.pta.session import SessionKeeper
-from app.core.pta.submitter import Submitter
-from app.infra.config import Settings, load_settings
-from app.infra.db import init_db
+from app.core.sync_worker import SyncWorker
+from app.core.tasks import run_async
+from app.infra.config import Settings, load_settings, save_settings
 from app.infra.logger import logger
-from app.ui.interface.exams_interface import ExamsInterface
-from app.ui.interface.history_interface import HistoryInterface
-from app.ui.interface.overview_interface import OverviewInterface
-from app.ui.interface.settings_interface import SettingsInterface
-from app.ui.interface.solver_interface import SolverInterface
+from app.ui.interface.records import RecordsPage
+from app.ui.interface.settings import SettingsPage
+from app.ui.interface.solver import SolverPage
+from app.ui.interface.workbench import WorkbenchPage
+from app.ui.theme.native import apply_window_chrome
 from app.ui.theme.theme_manager import ThemeManager, theme_signals
 from app.ui.theme.tokens import palette
+from app.ui.window_geometry import (
+    DEFAULT_WINDOW_HEIGHT,
+    DEFAULT_WINDOW_WIDTH,
+    MIN_WINDOW_HEIGHT,
+    MIN_WINDOW_WIDTH,
+    centered_position,
+    default_window_size,
+)
+from app.ui.widgets.components import refresh_children, style_label
+from app.ui.widgets.message_box import MessageBox
+from app.ui.widgets.onboarding import OnboardingDialog
+from app.ui.widgets.toast import toast
+
+_NAV_ITEMS = (("workbench", "工作台"), ("solver", "题库"), ("records", "记录"), ("settings", "设置"))
 
 
-class MainWindow(FluentWindow):
+class NavTab(QPushButton):
+    def __init__(self, text: str, parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setCheckable(True)
+        self.setFixedHeight(56)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.apply_theme()
+
+    def apply_theme(self) -> None:
+        pal = palette()
+        self.setStyleSheet(
+            f"NavTab {{ background: transparent; border: none; border-bottom: 2px solid transparent; "
+            f"padding: 0 14px; font-size: 13px; font-weight: 500; color: {pal.text_secondary}; "
+            "outline: none; }"
+            f"NavTab:hover {{ color: {pal.text}; }}"
+            f"NavTab:checked {{ color: {pal.text}; font-weight: 700; "
+            f"border-bottom: 2px solid {pal.accent}; }}"
+        )
+
+
+class WindowButton(QWidget):
+    """Custom-painted caption button (minimise / maximise / restore / close)."""
+
+    clicked = pyqtSignal()
+
+    def __init__(self, kind: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.kind = kind
+        self._hover = False
+        self.setFixedSize(36, 30)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setToolTip({"min": "最小化", "max": "最大化", "restore": "向下还原", "close": "关闭"}.get(kind, ""))
+
+    def set_kind(self, kind: str) -> None:
+        if kind != self.kind:
+            self.kind = kind
+            self.update()
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        pal = palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self._hover:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(pal.danger if self.kind == "close" else pal.hover))
+            painter.drawRoundedRect(QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0), 6, 6)
+        color = QColor("#FFFFFF" if (self.kind == "close" and self._hover) else (pal.text if self._hover else pal.text_secondary))
+        pen = QPen(color, 1.3)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        if self.kind == "min":
+            painter.drawLine(QPointF(cx - 5.0, cy), QPointF(cx + 5.0, cy))
+        elif self.kind == "max":
+            painter.drawRoundedRect(QRectF(cx - 5.0, cy - 5.0, 10.0, 10.0), 1.5, 1.5)
+        elif self.kind == "restore":
+            painter.drawRoundedRect(QRectF(cx - 5.5, cy - 2.0, 7.5, 7.5), 1.5, 1.5)
+            painter.drawLine(QPointF(cx - 2.5, cy - 4.5), QPointF(cx + 4.0, cy - 4.5))
+            painter.drawLine(QPointF(cx + 4.5, cy - 4.0), QPointF(cx + 4.5, cy + 2.5))
+        else:
+            painter.drawLine(QPointF(cx - 5.0, cy - 5.0), QPointF(cx + 5.0, cy + 5.0))
+            painter.drawLine(QPointF(cx + 5.0, cy - 5.0), QPointF(cx - 5.0, cy + 5.0))
+        painter.end()
+
+
+class AccountButton(QWidget):
+    clicked = pyqtSignal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._hover = False
+        self.setFixedHeight(32)
+        self.setMinimumWidth(120)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(4, 0, 12, 0)
+        layout.setSpacing(7)
+        self.avatar = QLabel("我", self)
+        self.avatar.setFixedSize(24, 24)
+        self.avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.name_label = QLabel("未登录", self)
+        layout.addWidget(self.avatar)
+        layout.addWidget(self.name_label)
+
+    def set_name(self, name: str, logged_in: bool) -> None:
+        display = name or ("已登录" if logged_in else "未登录")
+        self.name_label.setText(display)
+        self.avatar.setText((display[:1] if logged_in else "我") or "我")
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def apply_theme(self) -> None:
+        pal = palette()
+        self.setStyleSheet(
+            f"AccountButton {{ background: {'transparent'}; border: none; }}"
+        )
+        self.avatar.setStyleSheet(
+            f"QLabel {{ background: {pal.accent_soft}; color: {pal.accent}; border-radius: 12px; "
+            "font-size: 11px; font-weight: 700; }"
+        )
+        style_label(self.name_label, color=pal.text, size=12)
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        pal = palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(QColor(pal.border), 1.0)
+        painter.setPen(pen)
+        painter.setBrush(QColor(pal.hover if self._hover else pal.surface))
+        painter.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), 16, 16)
+        painter.end()
+
+
+class ThemeToggle(QWidget):
+    """Half-filled circle that toggles light/dark (crisp at any DPI)."""
+
+    clicked = pyqtSignal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._hover = False
+        self.setFixedSize(34, 32)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setToolTip("切换浅色 / 深色")
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        pal = palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self._hover:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(pal.hover))
+            painter.drawRoundedRect(QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0), 8, 8)
+        color = QColor(pal.text if self._hover else pal.text_secondary)
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        circle = QRectF(cx - 6.5, cy - 6.5, 13.0, 13.0)
+        painter.setPen(QPen(color, 1.3))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(circle)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawPie(circle, 90 * 16, 180 * 16)
+        painter.end()
+
+
+class TopBar(QWidget):
+    page_selected = pyqtSignal(str)
+    theme_toggled = pyqtSignal()
+    sync_clicked = pyqtSignal()
+    account_sync = pyqtSignal()
+    account_logout = pyqtSignal()
+    account_login = pyqtSignal()
+    help_requested = pyqtSignal()
+    minimize_requested = pyqtSignal()
+    maximize_requested = pyqtSignal()
+    close_requested = pyqtSignal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("topBar")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setFixedHeight(56)
+        self._logged_in = False
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(20, 0, 8, 0)
+        layout.setSpacing(0)
+
+        brand = QWidget(self)
+        brand_layout = QHBoxLayout(brand)
+        brand_layout.setContentsMargins(0, 0, 0, 0)
+        brand_layout.setSpacing(9)
+        self.logo = QLabel("</>", brand)
+        self.logo.setFixedSize(28, 28)
+        self.logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.brand_name = QLabel("PTA AI Resolver", brand)
+        self.brand_ver = QLabel(f"v{__version__}", brand)
+        brand_layout.addWidget(self.logo)
+        brand_layout.addWidget(self.brand_name)
+        brand_layout.addWidget(self.brand_ver)
+        layout.addWidget(brand)
+        layout.addSpacing(22)
+
+        self.tabs: dict[str, NavTab] = {}
+        tabs_layout = QHBoxLayout()
+        tabs_layout.setContentsMargins(0, 0, 0, 0)
+        tabs_layout.setSpacing(2)
+        for key, text in _NAV_ITEMS:
+            tab = NavTab(text, self)
+            tab.clicked.connect(lambda _=False, k=key: self.page_selected.emit(k))
+            tabs_layout.addWidget(tab)
+            self.tabs[key] = tab
+        layout.addLayout(tabs_layout)
+        layout.addStretch(1)
+
+        self.sync_pill = QFrame(self)
+        self.sync_pill.setObjectName("syncPill")
+        self.sync_pill.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.sync_pill.setFixedHeight(28)
+        self.sync_pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        sync_layout = QHBoxLayout(self.sync_pill)
+        sync_layout.setContentsMargins(10, 0, 10, 0)
+        sync_layout.setSpacing(5)
+        self.sync_dot = QLabel("●", self.sync_pill)
+        self.sync_text = QLabel("未登录", self.sync_pill)
+        sync_layout.addWidget(self.sync_dot)
+        sync_layout.addWidget(self.sync_text)
+        self.sync_pill.mouseReleaseEvent = self._on_sync_clicked  # type: ignore[method-assign]
+        layout.addWidget(self.sync_pill)
+        layout.addSpacing(10)
+
+        self.account = AccountButton(self)
+        self.account.clicked.connect(self._open_account_menu)
+        layout.addWidget(self.account)
+        layout.addSpacing(8)
+
+        self.theme_button = ThemeToggle(self)
+        self.theme_button.clicked.connect(self.theme_toggled.emit)
+        layout.addWidget(self.theme_button)
+        layout.addSpacing(8)
+
+        for kind, signal, tip in (
+            ("min", self.minimize_requested, "最小化"),
+            ("max", self.maximize_requested, "最大化"),
+            ("close", self.close_requested, "关闭"),
+        ):
+            button = WindowButton(kind, self)
+            button.setToolTip(tip)
+            button.clicked.connect(signal.emit)
+            if kind == "max":
+                self.max_button = button
+            layout.addWidget(button)
+
+    # ------------------------------------------------------------- behaviour
+    def _on_sync_clicked(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.sync_clicked.emit()
+
+    def _open_account_menu(self) -> None:
+        pal = palette()
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            f"QMenu {{ background: {pal.surface}; color: {pal.text}; border: 1px solid {pal.border}; "
+            "border-radius: 8px; padding: 6px; }"
+            f"QMenu::item {{ padding: 6px 18px; border-radius: 5px; font-size: 12px; }}"
+            f"QMenu::item:selected {{ background: {pal.hover}; }}"
+            f"QMenu::separator {{ height: 1px; background: {pal.border}; margin: 5px 8px; }}"
+        )
+        if self._logged_in:
+            menu.addAction("同步官方数据", self.account_sync.emit)
+            menu.addAction("新手引导", self.help_requested.emit)
+            menu.addSeparator()
+            menu.addAction("退出登录", self.account_logout.emit)
+        else:
+            menu.addAction("登录 PTA", self.account_login.emit)
+            menu.addAction("同步官方数据", self.account_sync.emit)
+            menu.addAction("新手引导", self.help_requested.emit)
+        menu.exec(self.account.mapToGlobal(QPoint(0, self.account.height() + 4)))
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            handle = self.window().windowHandle()
+            if handle is not None:
+                handle.startSystemMove()
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.maximize_requested.emit()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    # ------------------------------------------------------------------ state
+    def set_active(self, key: str) -> None:
+        for name, tab in self.tabs.items():
+            tab.setChecked(name == key)
+
+    def set_maximized(self, maximized: bool) -> None:
+        self.max_button.set_kind("restore" if maximized else "max")
+
+    def set_logged_in(self, logged_in: bool, name: str = "") -> None:
+        self._logged_in = logged_in
+        self.account.set_name(name, logged_in)
+        if not logged_in:
+            self.set_status("未登录")
+        self.account.apply_theme()
+
+    def set_user_name(self, name: str) -> None:
+        self.account.set_name(name, self._logged_in)
+        self.account.apply_theme()
+
+    def set_status(self, message: str, kind: str | None = None) -> None:
+        pal = palette()
+        text = (message or "").strip()
+        if len(text) > 26:
+            text = text[:25] + "…"
+        if kind is None:
+            if "未登录" in message:
+                kind = "off"
+            elif "失败" in message or "错误" in message:
+                kind = "warn"
+            elif "同步" in message or "正在" in message or "开始" in message:
+                kind = "busy"
+            else:
+                kind = "ok"
+        color = {
+            "ok": pal.success,
+            "busy": pal.accent,
+            "warn": pal.warning,
+            "off": pal.text_tertiary,
+        }.get(kind, pal.success)
+        self.sync_text.setText(text or "就绪")
+        self.sync_dot.setStyleSheet(f"color: {color}; font-size: 10px; background: transparent;")
+        style_label(self.sync_text, color=pal.text_secondary, size=12)
+        self.sync_pill.setToolTip(message or "")
+
+    # ------------------------------------------------------------------ theme
+    def apply_theme(self) -> None:
+        pal = palette()
+        self.setStyleSheet(
+            f"QWidget#topBar {{ background: {pal.surface}; border: none; "
+            f"border-bottom: 1px solid {pal.border}; }}"
+            f"QFrame#syncPill {{ background: {pal.surface_alt}; border: 1px solid {pal.border}; "
+            "border-radius: 14px; }"
+        )
+        self.logo.setStyleSheet(
+            f"QLabel {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            f"stop:0 {pal.accent}, stop:1 #0EA5E9); color: #FFFFFF; border-radius: 8px; "
+            "font-size: 11px; font-weight: 800; }}"
+        )
+        style_label(self.brand_name, color=pal.text, size=14, weight=700)
+        style_label(self.brand_ver, color=pal.text_tertiary, size=10)
+        for tab in self.tabs.values():
+            tab.apply_theme()
+        style_label(self.sync_text, color=pal.text_secondary, size=12)
+        self.account.apply_theme()
+        refresh_children(self)
+        for widget in (self.sync_pill, self.account, self.max_button, self.logo, self.theme_button):
+            widget.update()
+
+
+class _ResizeGrip(QWidget):
+    def __init__(self, parent: QWidget, edges: Qt.Edge, cursor: Qt.CursorShape) -> None:
+        super().__init__(parent)
+        self._edges = edges
+        self.setCursor(QCursor(cursor))
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            handle = self.window().windowHandle()
+            if handle is not None:
+                handle.startSystemResize(self._edges)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+
+class MainWindow(QMainWindow):
     def __init__(self, settings: Settings | None = None) -> None:
         super().__init__()
         self.settings = settings or load_settings()
         ThemeManager.apply(self.settings.theme)
 
-        self.setWindowTitle("PTA AI Resolver")
-        self.resize(1320, 820)
-        self.setMinimumSize(1080, 700)
-        self.setMicaEffectEnabled(False)
+        self.user_name = ""
+        self._sync_thread: SyncWorker | None = None
+        self._login_started = False
+        self._onboarding_dialog: OnboardingDialog | None = None
+        self._error_dialog_open = False
 
         self.session = SessionKeeper(self.settings)
         self.login_flow = LoginFlow(self.settings, self.session, self)
         self.pta_client = PtaClient(self.session)
-        self.coordinator = TaskCoordinator(self.settings, self)
-        self.submitter = Submitter(self.session, self.settings)
-        self.feedback_loop = FeedbackLoop(self.settings, self.session, self.submitter)
-
-        # Hidden fetch helper: owns the network worker for refreshing problem sets.
-        self.exams_interface = ExamsInterface(self.settings, self.session, self)
-        self.exams_interface.hide()
-
-        self.overview_interface = OverviewInterface(
-            self.settings, self.session, self.pta_client, self
+        self.runner = PtaRunner(
+            self.pta_client,
+            poll_interval=self.settings.solver.debug_poll_interval,
+            debug_timeout=self.settings.solver.debug_timeout_sec,
+            submit_interval=self.settings.pta.submit_interval_sec,
         )
-        self.solver_interface = SolverInterface(
-            self.settings, self.coordinator, self.submitter, self.feedback_loop, self
+        self.coordinator = TaskCoordinator(self.settings, self.session, self)
+
+        self.setWindowTitle("PTA AI Resolver")
+        self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
+        self.setMinimumSize(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
+        self._apply_default_geometry()
+
+        self._root = QWidget(self)
+        self._root.setObjectName("root")
+        self._root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        root_layout = QVBoxLayout(self._root)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+        self.topbar = TopBar(self._root)
+        root_layout.addWidget(self.topbar)
+        self.stack = QStackedWidget(self._root)
+        root_layout.addWidget(self.stack, 1)
+        self.setCentralWidget(self._root)
+
+        self.workbench = WorkbenchPage(self.coordinator, self)
+        self.solver = SolverPage(self.settings, self.coordinator, self.runner, self.pta_client, self)
+        self.records = RecordsPage(self)
+        self.settings_page = SettingsPage(self)
+        self._pages: dict[str, QWidget] = {
+            "workbench": self.workbench,
+            "solver": self.solver,
+            "records": self.records,
+            "settings": self.settings_page,
+        }
+        for key, _ in _NAV_ITEMS:
+            self.stack.addWidget(self._pages[key])
+        self._current_page = "workbench"
+        self.topbar.set_active("workbench")
+
+        self._make_grips()
+        self._wire()
+        self._apply_theme()
+        QTimer.singleShot(0, self._startup)
+        QTimer.singleShot(0, self._layout_grips)
+
+    def _apply_default_geometry(self) -> None:
+        """Prefer a 1920x1080 window, clamped to the usable desktop and centered."""
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            self.resize(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)
+            return
+        available = screen.availableGeometry()
+        width, height = default_window_size(available.width(), available.height())
+        self.resize(width, height)
+        x, y = centered_position(
+            available.x(), available.y(), available.width(), available.height(), width, height
         )
-        self.history_interface = HistoryInterface(self)
-        self.settings_interface = SettingsInterface(self.settings, self)
+        self.move(x, y)
 
-        self.navigationInterface.setExpandWidth(196)
-        self.navigationInterface.setMinimumExpandWidth(1080)
-        self.navigationInterface.expand(useAni=False)
-        self.navigationInterface.setCollapsible(False)
+    # ------------------------------------------------------------------ grips
+    def _make_grips(self) -> None:
+        edge = Qt.Edge
+        shape = Qt.CursorShape
+        self._grip_tl = _ResizeGrip(self._root, edge.LeftEdge | edge.TopEdge, shape.SizeFDiagCursor)
+        self._grip_tr = _ResizeGrip(self._root, edge.RightEdge | edge.TopEdge, shape.SizeBDiagCursor)
+        self._grip_bl = _ResizeGrip(self._root, edge.LeftEdge | edge.BottomEdge, shape.SizeBDiagCursor)
+        self._grip_br = _ResizeGrip(self._root, edge.RightEdge | edge.BottomEdge, shape.SizeFDiagCursor)
+        self._grip_l = _ResizeGrip(self._root, edge.LeftEdge, shape.SizeHorCursor)
+        self._grip_r = _ResizeGrip(self._root, edge.RightEdge, shape.SizeHorCursor)
+        self._grip_t = _ResizeGrip(self._root, edge.TopEdge, shape.SizeVerCursor)
+        self._grip_b = _ResizeGrip(self._root, edge.BottomEdge, shape.SizeVerCursor)
+        self._grips = [
+            self._grip_tl, self._grip_tr, self._grip_bl, self._grip_br,
+            self._grip_l, self._grip_r, self._grip_t, self._grip_b,
+        ]
 
-        self.addSubInterface(self.overview_interface, FIF.HOME, "工作台")
-        self.addSubInterface(self.solver_interface, FIF.CODE, "题库")
-        self.addSubInterface(self.history_interface, FIF.HISTORY, "记录")
-        self.navigationInterface.addSeparator()
-        self.addSubInterface(
-            self.settings_interface,
-            FIF.SETTING,
-            "设置",
-            position=NavigationItemPosition.BOTTOM,
-        )
+    def _layout_grips(self) -> None:
+        if self.isMaximized() or self.isFullScreen():
+            for grip in self._grips:
+                grip.hide()
+            return
+        width, height, thickness = self.width(), self.height(), 5
+        self._grip_tl.setGeometry(0, 0, thickness, thickness)
+        self._grip_tr.setGeometry(width - thickness, 0, thickness, thickness)
+        self._grip_bl.setGeometry(0, height - thickness, thickness, thickness)
+        self._grip_br.setGeometry(width - thickness, height - thickness, thickness, thickness)
+        self._grip_l.setGeometry(0, thickness, thickness, height - 2 * thickness)
+        self._grip_r.setGeometry(width - thickness, thickness, thickness, height - 2 * thickness)
+        self._grip_t.setGeometry(thickness, 0, width - 2 * thickness, thickness)
+        self._grip_b.setGeometry(thickness, height - thickness, width - 2 * thickness, thickness)
+        for grip in self._grips:
+            grip.raise_()
+            grip.show()
 
-        self.stackedWidget.currentChanged.connect(self._on_page_changed)
+    # ------------------------------------------------------------------ wiring
+    def _wire(self) -> None:
+        self.topbar.page_selected.connect(self.navigate)
+        self.topbar.theme_toggled.connect(self._toggle_theme)
+        self.topbar.sync_clicked.connect(self._on_sync_clicked)
+        self.topbar.account_sync.connect(self._on_sync_clicked)
+        self.topbar.account_login.connect(self._start_login)
+        self.topbar.account_logout.connect(self.request_logout)
+        self.topbar.help_requested.connect(self.show_onboarding)
+        self.topbar.minimize_requested.connect(self.showMinimized)
+        self.topbar.maximize_requested.connect(self._toggle_maximize)
+        self.topbar.close_requested.connect(self.close)
+
+        bus.status_changed.connect(self.topbar.set_status)
+        bus.error_occurred.connect(lambda msg: self._toast("error", "出错了", msg))
+        bus.logout_requested.connect(self.request_logout)
+
         self.login_flow.succeeded.connect(self._on_login_succeeded)
         self.login_flow.cancelled.connect(self._on_login_cancelled)
-        self.login_flow.failed.connect(self._on_login_failed)
-        bus.logout_requested.connect(self._on_logout_requested)
-        bus.session_changed.connect(self._on_session_changed)
-        theme_signals.changed.connect(self._apply_theme)
+        self.login_flow.failed.connect(lambda msg: self._toast("error", "登录失败", msg))
+        theme_signals.changed.connect(self._on_theme_changed)
 
-        init_db()
-        self._apply_theme()
-        logger.info("主窗口初始化完成 · 主题=%s", self.settings.theme)
-        QTimer.singleShot(0, self._ensure_session)
+    # ---------------------------------------------------------------- chrome
+    def _style_root(self) -> None:
+        pal = palette()
+        border = "none" if self.isMaximized() else f"1px solid {pal.border}"
+        self._root.setStyleSheet(f"QWidget#root {{ background: {pal.bg}; border: {border}; }}")
 
-    # ----------------------------------------------------------------- theme
     def _apply_theme(self) -> None:
         pal = palette()
-        self.setCustomBackgroundColor(QColor(pal.bg), QColor(pal.bg))
-        self.navigationInterface.setStyleSheet(
-            f"NavigationInterface {{ background: transparent; }}"
-        )
+        self._style_root()
+        self.topbar.apply_theme()
+        apply_window_chrome(self, dark=(pal.name == "dark"))
+
+    def _on_theme_changed(self, _mode: str) -> None:
+        self._apply_theme()
+
+    def _toggle_theme(self) -> None:
+        target = "LIGHT" if ThemeManager.is_dark() else "DARK"
+        self.settings.theme = target
+        try:
+            save_settings(self.settings)
+        except OSError as exc:
+            logger.warning("保存主题失败: %s", exc)
+        ThemeManager.apply(target)
+        if hasattr(self, "settings_page"):
+            self.settings_page.theme_seg.set_current(target, emit=False)
+
+    def _toggle_maximize(self) -> None:
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.showMaximized()
+
+    # ------------------------------------------------------------- navigation
+    def navigate(self, key: str) -> None:
+        page = self._pages.get(key)
+        if page is None:
+            return
+        self.stack.setCurrentWidget(page)
+        self._current_page = key
+        self.topbar.set_active(key)
+
+    def open_problem_set(self, set_id: str, problem_id: str = "") -> None:
+        self.navigate("solver")
+        self.solver.open_set(set_id, problem_id)
+
+    # ---------------------------------------------------- onboarding / startup
+    def _startup(self) -> None:
+        if not self.settings.onboarding_done:
+            self.show_onboarding(then=self._bootstrap)
+            return
+        self._bootstrap()
+
+    def show_onboarding(self, then=None) -> None:
+        """Show the onboarding tour (modal overlay) and persist that it was seen."""
+        if self._onboarding_dialog is not None:
+            return
+        dialog = OnboardingDialog(self, version=__version__)
+        self._onboarding_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._onboarding_dialog = None
+            self._mark_onboarding_done()
+        if callable(then):
+            QTimer.singleShot(0, then)
+
+    def _mark_onboarding_done(self) -> None:
+        if self.settings.onboarding_done:
+            return
+        self.settings.onboarding_done = True
+        try:
+            save_settings(self.settings)
+        except OSError as exc:
+            logger.warning("保存新手引导状态失败: %s", exc)
 
     # --------------------------------------------------------------- session
-    def _ensure_session(self) -> None:
-        if self.session.load_from_store() and self.session.is_ready():
-            self._on_login_succeeded(self.session.cookies)
-        else:
-            self.login_flow.start()
+    def _bootstrap(self) -> None:
+        if not self.session.load_from_store():
+            self._start_login()
+            return
+        run_async(self.session.is_ready, self._on_session_checked, self._on_session_error)
 
-    def _on_login_succeeded(self, cookies: dict) -> None:
+    def _on_session_checked(self, ok: bool) -> None:
+        if ok:
+            bus.session_changed.emit(True)
+            self.topbar.set_logged_in(True)
+            self._fetch_user_name()
+            self.start_sync("auto")
+        else:
+            self._start_login()
+
+    def _on_session_error(self, _message: str) -> None:
+        self._start_login()
+
+    def _start_login(self) -> None:
+        if self._login_started:
+            return
+        self._login_started = True
+        self.topbar.set_logged_in(False)
+        self.topbar.set_status("未登录 · 请完成 PTA 登录")
+        QTimer.singleShot(160, self.login_flow.start)
+
+    def _on_login_succeeded(self, _cookies) -> None:
+        self._login_started = False
         bus.session_changed.emit(True)
-        bus.status_changed.emit("已登录 PTA")
-        logger.info("会话就绪，可拉取题目集")
+        self.topbar.set_logged_in(True)
+        self.topbar.set_status("登录成功 · 正在同步…")
+        self._fetch_user_name()
+        self.start_sync("auto")
 
     def _on_login_cancelled(self) -> None:
-        bus.session_changed.emit(False)
-        bus.status_changed.emit("未登录 · 可随时在设置页重新登录")
+        self._login_started = False
+        self.topbar.set_logged_in(False)
+        self.topbar.set_status("未登录 · 可离线浏览本地缓存")
 
-    def _on_login_failed(self, reason: str) -> None:
-        bus.session_changed.emit(False)
-        bus.status_changed.emit(f"登录失败: {reason}")
+    def _fetch_user_name(self) -> None:
+        def job():
+            return self.pta_client.current_user()
 
-    def _on_logout_requested(self) -> None:
+        def done(payload) -> None:
+            if not isinstance(payload, dict):
+                return
+            data = payload.get("user") if isinstance(payload.get("user"), dict) else payload
+            name = str(data.get("nickname") or data.get("username") or data.get("email") or "")
+            self.user_name = name
+            if name:
+                self.topbar.set_user_name(name)
+            self.settings_page._update_account()
+
+        run_async(job, done, lambda _message: None)
+
+    def request_logout(self) -> None:
+        if not MessageBox.confirm(
+            self,
+            "退出登录",
+            "退出后需要重新登录 PTA 才能继续同步题库与提交记录。",
+            confirm_text="退出登录",
+            cancel_text="取消",
+            danger=True,
+        ):
+            return
+        self.logout()
+
+    def logout(self) -> None:
         self.session.clear()
-        self.login_flow.start()
+        bus.session_changed.emit(False)
+        self.topbar.set_logged_in(False)
+        self.topbar.set_status("已退出登录")
+        self._login_started = False
+        QTimer.singleShot(140, self._start_login)
 
-    def _on_session_changed(self, logged_in: bool) -> None:
-        if logged_in:
-            # Pull official problem sets, missing problem bodies and the user's
-            # real submission history so every progress figure is authoritative.
-            self.exams_interface.refresh_all()
+    # ------------------------------------------------------------------- sync
+    def _on_sync_clicked(self) -> None:
+        if not self.session.cookie_records:
+            self._start_login()
+            return
+        self.start_sync("auto")
 
-    def _on_page_changed(self, index: int) -> None:
-        widget = self.stackedWidget.widget(index)
-        if widget is self.overview_interface:
-            self.overview_interface.reload()
-        elif widget is self.history_interface:
-            self.history_interface.reload()
-        elif widget is self.solver_interface:
-            self.solver_interface.reload_sets()
+    def start_sync(self, mode: str = "auto") -> None:
+        if self._sync_thread is not None and self._sync_thread.isRunning():
+            self.topbar.set_status("正在同步中，请稍候…")
+            return
+        if not self.session.cookie_records:
+            self.topbar.set_status("未登录")
+            return
+        self._sync_thread = SyncWorker(self.settings, self.session.cookie_records, mode, self)
+        self._sync_thread.progressed.connect(self.topbar.set_status)
+        self._sync_thread.synced.connect(self._on_sync_done)
+        self._sync_thread.failed.connect(self._on_sync_failed)
+        self.topbar.set_status("正在同步 PTA 数据…")
+        self._sync_thread.start()
 
-    def closeEvent(self, event) -> None:  # type: ignore[override]
+    def _on_sync_done(self, report) -> None:
+        logger.info(
+            "同步完成：%s 个题目集，%s 道题，%s 条提交",
+            getattr(report, "sets", 0), getattr(report, "problems", 0), getattr(report, "submissions", 0),
+        )
+        bus.problem_sets_loaded.emit([])
+        bus.progress_changed.emit()
+        parts = [f"已同步 · {getattr(report, 'sets', 0)} 个题目集"]
+        if getattr(report, "problems", 0):
+            parts.append(f"{report.problems} 道题")
+        errors = getattr(report, "errors", None) or []
+        if errors:
+            parts.append(f"{len(errors)} 项失败")
+        self.topbar.set_status(" · ".join(parts), "warn" if errors else "ok")
+
+    def _on_sync_failed(self, message: str) -> None:
+        logger.warning("同步失败: %s", message)
+        self.topbar.set_status(f"同步失败：{message}", "warn")
+        self._toast("warning", "同步失败", message)
+
+    # --------------------------------------------------------------- settings
+    def on_settings_saved(self) -> None:
+        try:
+            self.coordinator.pool.setMaxThreadCount(int(self.settings.solver.ai_concurrency))
+            self.runner.poll_interval = float(self.settings.solver.debug_poll_interval)
+            self.runner.debug_timeout = float(self.settings.solver.debug_timeout_sec)
+            self.runner.submit_interval = float(self.settings.pta.submit_interval_sec)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("应用设置失败: %s", exc)
+
+    # ------------------------------------------------------------------ events
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._layout_grips()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self.topbar.set_maximized(self.isMaximized())
+            self._style_root()
+            QTimer.singleShot(0, self._layout_grips)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._style_root()
+        self._layout_grips()
+        apply_window_chrome(self, dark=(palette().name == "dark"))
+
+    def closeEvent(self, event) -> None:  # noqa: N802
         self.coordinator.stop()
+        if self._sync_thread is not None and self._sync_thread.isRunning():
+            self._sync_thread.wait(1500)
         self.login_flow.cleanup()
         self.session.client.close()
-        logger.info("主窗口关闭")
         super().closeEvent(event)
+
+    def _toast(self, kind: str, title: str, content: str) -> None:
+        toast(self, kind, title, content)
+
+    # ---------------------------------------------------------- error dialog
+    def _on_unhandled_error(self, summary: str, detail: str) -> None:
+        """Called on the UI thread for any unhandled exception (see ``app.infra.errors``)."""
+        if self._error_dialog_open:
+            logger.warning("错误弹窗已打开，跳过重复提示: %s", summary)
+            return
+        self._error_dialog_open = True
+
+        def present() -> None:
+            try:
+                if not self.isVisible():
+                    return
+                MessageBox.error(
+                    self,
+                    "出现了一点问题",
+                    f"刚才的操作没有完成，但应用会继续运行。\n\n{summary}",
+                    detail=detail,
+                )
+            finally:
+                self._error_dialog_open = False
+
+        QTimer.singleShot(0, present)

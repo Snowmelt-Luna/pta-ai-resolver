@@ -63,8 +63,10 @@ class PtaSettings(BaseModel):
 class SolverSettings(BaseModel):
     ai_concurrency: int = Field(default=3, ge=1, le=8)
     max_fix_rounds: int = Field(default=3, ge=1, le=10)
-    sandbox_timeout_sec: float = Field(default=3.0, ge=0.5, le=30.0)
-    sandbox_memory_mb: int = Field(default=512, ge=64, le=4096)
+    # PTA online debug polling (replaces the old local sandbox)
+    debug_timeout_sec: float = Field(default=25.0, ge=5.0, le=120.0)
+    debug_poll_interval: float = Field(default=1.0, ge=0.2, le=5.0)
+    default_compiler: str = "PYTHON3"
 
 
 class AutomationSettings(BaseModel):
@@ -76,6 +78,7 @@ class AutomationSettings(BaseModel):
 
 class Settings(BaseModel):
     theme: Literal["AUTO", "LIGHT", "DARK"] = "AUTO"
+    onboarding_done: bool = False
     api: ApiSettings = Field(default_factory=ApiSettings)
     pta: PtaSettings = Field(default_factory=PtaSettings)
     solver: SolverSettings = Field(default_factory=SolverSettings)

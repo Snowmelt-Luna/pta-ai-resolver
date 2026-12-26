@@ -1,115 +1,60 @@
-# PTA 协议手册
+# PTA 协议层实测笔记
 
-本手册整理自 PTA 生产前端 `exam-app` 与真实账号联调结果，供开发与排障使用。接口可能随平台更新变化，遇到 404 / 非 JSON 响应时优先核对本文。
+以下均为本工具在真实账号上验证过的接口与字段（2026-12 实测）。协议层实现见 `app/core/pta/client.py`、`runner.py`、`sync.py`。
 
-## 基础信息
+## 1. 会话
 
-| 项 | 值 |
+| 项 | 说明 |
 |---|---|
-| 主站 | `https://pintia.cn` |
-| 登录页 | `https://pintia.cn/auth/login` |
-| 判活与登录 API 域 | `https://passport.pintia.cn` |
-| 协议 | JSON over HTTPS，Cookie 会话鉴权 |
-| 请求头 | `Accept: application/json;charset=UTF-8`、`Origin: https://pintia.cn`、`Referer: https://pintia.cn/` |
+| 登录页 | `https://pintia.cn/auth/login`（`passport.pintia.cn` 根路径 404） |
+| 判活 | `GET https://passport.pintia.cn/api/u/current`，必须带 `Accept: application/json`（否则返回 protobuf）；响应 `{"user": {...}}` |
+| 主域判活 | `GET https://pintia.cn/api/u/current`；Cookie 齐全时正常返回，缺少 `PTASession` 时返回 `{"error":{"code":"USER_NOT_FOUND"}}` |
+| Cookie 采集 | `QWebEngineProfile.cookieStore().cookieAdded` + 兜底读取持久 Profile 的 `Cookies` SQLite（`v10` 前缀 DPAPI 解密），缺 `PTASession` 时以库为准 |
+| 客户端 | `httpx.Client(trust_env=False)` 强制直连（PTA 为国内站，避免系统代理带偏） |
 
-> `https://passport.pintia.cn` 根路径返回 404；登录必须走主站 `/auth/login`。
+## 2. 题集与题目
 
-## 会话与 Cookie
-
-| Cookie | 域 | 作用 |
+| 用途 | 接口 | 关键字段 |
 |---|---|---|
-| `PTASession` | `.pintia.cn` | **主域业务接口必需**，HttpOnly，缺失时返回 `USER_NOT_FOUND` |
-| `JSESSIONID` | `pintia.cn` | 会话相关 |
-| `_ga` / `_ga_ZHCNP8KECW` / `_bl_uid` | `.pintia.cn` / `pintia.cn` | 统计与设备标识 |
+| 我的题目集 | `GET /api/problem-sets?filter=&limit=100&order_by=END_AT&asc=true` | `filter` 必传（空为 `{}`）；`problemSets[]`；`examIdByProblemSetId` 映射 exam id |
+| 题集元信息 | `GET /api/problem-sets/{psid}/exams` | `exam.{id,score,status,ended,startAt,endAt}`；`problemSet.problemSetConfig.compilers`（36 个编译器）；`enableCustomTestData`；顶层 `status`；`permission.permission` |
+| 题量统计 | `GET /api/problem-sets/{psid}/problem-summaries` | `summaries.<TYPE>.{total,totalScore}` |
+| 整卷题面 | `GET /api/problem-sets/{psid}/exam-problems?problem_type=` | `problemSetProblems[]`（含 `content`、`problemConfig`、`score`、`compiler`）；`examLabelByProblemSetProblemId`（`7-1` 等题号）；`organizationById` |
+| 整卷状态 | `GET /api/problem-sets/{psid}/exam-problem-status` | `problemStatus[]`：`PROBLEM_ACCEPTED / PROBLEM_WRONG_ANSWER / PROBLEM_NO_ANSWER / NO_PROBLEM_STATUS`，一次拿整卷 |
+| 单题最近提交 | `GET /api/problem-sets/{psid}/last-submissions?problem_set_problem_id=` | `submission.submissionDetails[].programmingSubmissionDetail.program`（含线上源码） |
+| 我的提交历史 | `GET /api/problem-sets/{psid}/submissions?limit=100&filter={"userId":<me>}` | `before` 游标分页 + `hasBefore`；`total` 不可信；按题过滤参数被忽略，需本地筛 |
 
-登录成功后执行双重判活：
+**注意**
 
-1. `GET https://passport.pintia.cn/api/u/current` → 200 且响应含 `user` 对象。
-2. `GET https://pintia.cn/api/problem-sets?filter=&limit=1&order_by=END_AT&asc=true` → 200 且非 `USER_NOT_FOUND`。
+- `permission` 是可见性位掩码：普通课程题集实测均为 `47`，不影响提交；提交门禁只看 `status != "END"` 与 `!exam_ended`。
+- `exam-problem-status` 比提交历史更权威、更轻：进度聚合完全基于它，不再用本地提交表推算。
 
-QtWebEngine 的持久 Cookie 库位于 `web_profile/Cookies`（SQLite，`host_key / name / value / path`），作为 `cookieAdded` 信号之外的权威兜底来源。
+## 3. 编译器和语言
 
-## 接口清单
+- 36 个编译器代码：`GCC GXX CLANG CLANGXX JAVAC PYTHON2 PYTHON3 PYPY3 RUBY BASH CAT CLISP FPC GO GHC LUA LUAJIT MCS NODE OCAMLC PHP PERL AWK DMD RKT VALAC VBNC KOTLIN SWIFT OBJC FORTRAN OCTAVE RLANG ASM RUST SCALA`（完整映射见 `compilers.py`）。
+- 题集实际开放的列表在 `/exams` → `problemSetConfig.compilers`；题目自身若带 `compiler` 字段则强制使用该编译器。
 
-| 用途 | 方法与路径 | 关键参数 |
+## 4. 提交、在线调试与判题
+
+| 操作 | 请求 | 说明 |
 |---|---|---|
-| 题目集列表 | `GET /api/problem-sets` | **`filter` 必传**（`""` 或 `{"endAtAfter":"<UTC ISO>"}`）、`limit`、`order_by=END_AT`、`asc=true` |
-| 题目集详情 | `GET /api/problem-sets/{psid}/exams` | — |
-| 题型题量 | `GET /api/problem-sets/{psid}/problem-summaries` | 响应 `summaries[题型].total` |
-| 题目列表 | `GET /api/problem-sets/{psid}/exam-problems` | `problem_type=<枚举>`；响应 `problemSetProblems[]` |
-| 提交答案 | `POST /api/exams/{exam_id}/exam-submissions` | body `{problemType, details}` |
-| 判题详情 | `GET /api/exams/{exam_id}/submissions/{submission_id}` | 响应 `submission` 包装 |
-| 交卷 | `PUT /api/exams/{exam_id}/end` | 不可逆 |
+| 正式提交（编程题） | `POST /api/exams/{examId}/exam-submissions` | body：`{"problemType":"PROGRAMMING","details":[{"problemId":"0","problemSetProblemId":pid,"programmingSubmissionDetail":{"program":code,"compiler":"PYTHON3"}}]}`；返回 `submissionId` |
+| **在线调试** | 同一接口，detail 加 `customTestData: {"hasCustomTestData": true, "content": "输入\n"}` | 实测可用；不计分、不写入提交历史；C / Go / Java 均可在官方评测机运行（Python 约 1s，Go 约 15–20s） |
+| 判题结果 | `GET /api/submissions/{sid}` | `submission.{status,score,compiler,time,memory}`；`judgeResponseContents[0].programmingJudgeResponseContent.{compilationResult{success,log}, testcaseJudgeResults{id:{result,time,memory,exitcode,stdout,stderr,error,showOutput,testcaseScore}}}` |
+| 在线调试结果 | `GET /api/submissions/{sid}?custom_test_data_submission=true` | `testcaseJudgeResults.custom` 含 `stdout/stderr/exitcode/time`；状态为 `NEUTRAL`（不计分） |
+| 客观题提交 | 同一提交接口，按题型整卷 upsert | `TRUE_OR_FALSE → trueOrFalseSubmissionDetail`、`MULTIPLE_CHOICE → multipleChoiceSubmissionDetail`、多选 `multipleChoiceMoreThanOneAnswerSubmissionDetail`、填空 `fillInTheBlankSubmissionDetail`；一次 POST 必须带该题型全部答案，交卷前拿不到对错 |
+| 交卷 | `PUT /api/exams/{examId}/end` | 不可逆；UI 不提供入口 |
+| 编译失败 | `testcaseJudgeResults` 为空，`compilationResult.success=false` 且带完整日志 | 判题面板单独处理编译错误态 |
 
-题目集列表返回 `problemSets[]` 与 `examIdByProblemSetId` 映射；名称字段为 `name`，题目集 ID 为 `id`，对应 `exam_id` 从映射中取。
+**安全与限频**
 
-## 题型与 detailKey
+- 客户端全局最小请求间隔 1 秒（`PtaClient._pace`），429 自动退避重试；提交/调试另有 `submit_interval_sec`（默认 1.5s）。
+- `GET /api/u/current` 不带 JSON Accept 返回 protobuf；`/api/problem-sets` 缺 `filter` 会 404。
+- 官方历史提交的 `detail_json` 不含用例明细；只有本工具提交（`source='local'`）与在线调试保存完整用例。
 
-| 题型枚举 | detailKey | payload 字段 |
-|---|---|---|
-| `TRUE_OR_FALSE` | `trueOrFalseSubmissionDetail` | `{"answer": "TRUE"\|"FALSE"}` |
-| `MULTIPLE_CHOICE` | `multipleChoiceSubmissionDetail` | `{"answer": "B"}` |
-| `MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER` | `multipleChoiceMoreThanOneAnswerSubmissionDetail` | `{"answers": ["A","C"]}` |
-| `FILL_IN_THE_BLANK` | `fillInTheBlankSubmissionDetail` | `{"answers": ["..."]}` |
-| `FILL_IN_THE_BLANK_FOR_PROGRAMMING` | `fillInTheBlankForProgrammingSubmissionDetail` | `{"answers": ["..."]}` |
-| `CHOICE_BLANK` | `choiceBlankSubmissionDetail` | `{"answers": ["..."]}` |
-| `PROGRAMMING` | `programmingSubmissionDetail` | `{"program": "...", "compiler": "PYTHON3"}` |
-| `CODE_COMPLETION` | `codeCompletionSubmissionDetail` | `{"program": "...", "compiler": "..."}` |
-| `SQL_PROGRAMMING` | `sqlProgrammingSubmissionDetail` | `{"program": "..."}` |
+## 5. 样例解析
 
-首版支持：判断 / 单选 / 多选 / 填空 + 编程题。
-
-## 提交语义
-
-- **客观题**：同一题型按整卷 upsert，一次 POST 会覆盖该题型此前全部答案，因此必须一次提交该题型全部答案；交卷前不返回对错，`standard-answers` 为空。
-- **编程题**：逐题独立提交，可反复提交并重新判题，约 1 秒出结果；响应顶层含 `submissionId`。
-- **编译器**：`PYTHON3`、`GXX`、`GCC`、`JAVAC` 等，`NO_COMPILER` 表示未锁定。
-
-提交体示例（编程题）：
-
-```json
-{
-  "problemType": "PROGRAMMING",
-  "details": [
-    {
-      "problemId": "0",
-      "problemSetProblemId": "2107836493740183572",
-      "programmingSubmissionDetail": {"program": "print(...)", "compiler": "PYTHON3"}
-    }
-  ]
-}
-```
-
-## 判题详情结构
-
-`GET /api/exams/{exam_id}/submissions/{submission_id}` 返回 `submission`：
-
-- `status`：如 `ACCEPTED`、`WRONG_ANSWER`、`TIME_LIMIT_EXCEEDED`、`COMPILE_ERROR`
-- `score`：得分
-- `judgeResponseContents[].programmingJudgeResponseContent.testcaseJudgeResults`：以用例编号为键的字典，含 `result`、`testcaseScore`、`time`、`stdout`、`stderr`、`error`
-
-程序将其规整为 `{status, score, cases[], failing[]}`，并把失败用例格式化为 AI 回灌反馈。
-
-## 题面解析规则
-
-| 字段 | 来源与处理 |
-|---|---|
-| 标题 | `problemSetProblems[].title` 优先，回退题面首行 |
-| 选项 | content 仅有题干时，从 `problemConfig.*Config.choices` 补齐 `A. … B. …` |
-| 样例（优先） | `problemConfig.programmingProblemConfig.exampleTestDatas[]` 的 `input` / `output` |
-| 样例（回退） | 题面中 `### 输入样例N:` + 代码围栏，或无围栏的 `输入样例:` / `输出样例:` |
-| 样例清洗 | 剔除 `(repeat=2)`、`(n=3)`、`（说明）` 等括号内说明文字 |
-| 题面图片 | `~/xxx.jpg` 对应 `https://images.ptausercontent.com/xxx.jpg`，下载后转 `data:image/jpeg;base64,...` 作为 `image_url` 发给视觉模型 |
-
-注意：题目未明确小数位时，答案键通常是参考实现的原始浮点字符串，**不要自行四舍五入**。
-
-## 错误码与风控
-
-| 现象 | 含义 | 处理 |
-|---|---|---|
-| `USER_NOT_FOUND` (404) | 未登录或缺少 `PTASession` | 重新打开官方登录页，检查 Cookie 完整性 |
-| `GATEWAY_WRONG_CAPTCHA` | 验证码错误或网关风控兜底 | 停止高频重试，等待或换出口；本项目不绕过滑块 |
-| `NOT_JSON` / 406 | 路径不存在被 SPA 兜底返回 HTML | 核对路径与必填参数（尤其 `filter`） |
-| `PERMISSION_DENIED` | 账号无该资源权限 | 跳过该题目集 |
-
-提交遵循 `submit_interval_sec` 最小间隔（默认 1.5s）串行执行，避免触发风控窗口。
+- 优先读 `problemConfig.programmingProblemConfig.exampleTestDatas`。
+- 题面 Markdown 围栏样例（`### 输入样例1` + ```in``` / ```out```）与无围栏老题样例（`输入样例:` / `输出样例:`）两套正则。
+- `clean_sample_text` 剔除 `(repeat=2)`、`(n=3)`、`（说明）` 等括号内说明文字，避免污染输入。
+- 数值题精度：题目未写明小数位时不要自行四舍五入。

@@ -1,237 +1,501 @@
-"""Judge panel: shows local verification / PTA judge status, case table and failing output."""
+"""Right-hand judge panel: status, score, test-case table, failure diffs and logs."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
-
-from app.ui.theme.tokens import (
-    FONT_MONO,
-    FONT_UI,
-    RADIUS_MD,
-    SPACE_MD,
-    SPACE_SM,
-    SPACE_XS,
-    palette,
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
 )
-from app.ui.widgets.components import FlatButton
 
+from app.core.pta.models import JudgeResult
+from app.core.pta.runner import DebugOutcome
+from app.core.solver.loop import SolveResult
+from app.ui.theme.tokens import RADIUS_LG, RADIUS_MD, RADIUS_SM, palette, scrollbar_qss
+from app.ui.widgets.components import (
+    EmptyState,
+    MonoBlock,
+    StatusPill,
+    refresh_children,
+    style_label,
+)
 
-@dataclass
-class CaseRow:
-    name: str
-    status: str           # "AC" / "WA" / "RE" / "TLE" / "MLE" / "SECURITY" / "PENDING"
-    elapsed_ms: float = 0.0
-    expected: str = ""
-    actual: str = ""
-    stderr: str = ""
-
-
-@dataclass
-class JudgeState:
-    kind: str = "idle"    # idle / local / submitted / judging / done / error
-    title: str = ""
-    detail: str = ""
-    status: str = ""      # PTA status e.g. ACCEPTED / WRONG_ANSWER
-    score: float | None = None
-    total: float | None = None
-    cases: list[CaseRow] = field(default_factory=list)
-    failing: list[CaseRow] = field(default_factory=list)
-
-
-# status -> (label, palette token)
-_STATUS_TEXT: dict[str, tuple[str, str]] = {
-    "AC": ("通过", "success"),
-    "ACCEPTED": ("通过", "success"),
-    "WA": ("答案错误", "danger"),
-    "WRONG_ANSWER": ("答案错误", "danger"),
-    "RE": ("运行错误", "danger"),
-    "RUNTIME_ERROR": ("运行错误", "danger"),
-    "TLE": ("超时", "warning"),
-    "TIME_LIMIT_EXCEEDED": ("超时", "warning"),
-    "MLE": ("内存超限", "warning"),
-    "MEMORY_LIMIT_EXCEEDED": ("内存超限", "warning"),
-    "SECURITY": ("安全拦截", "danger"),
-    "COMPILE_ERROR": ("编译错误", "danger"),
-    "PARTIAL_SOLVED": ("部分得分", "warning"),
-    "PRESENTATION_ERROR": ("格式错误", "danger"),
-    "OUTPUT_LIMIT_EXCEEDED": ("输出超限", "warning"),
-    "NON_ZERO_EXIT_CODE": ("非零退出", "danger"),
-    "PENDING": ("判题中", "accent"),
-    "SUBMITTED": ("已提交", "accent"),
-    "SAVED": ("已保存", "accent"),
-    "UNVERIFIED": ("未验证", "warning"),
-    "SAMPLE_FAILED": ("样例未通过", "danger"),
-    "GENERATED": ("已生成", "accent"),
+_PILL_KIND = {
+    "ok": "accepted",
+    "bad": "wrong",
+    "warn": "starred",
+    "neutral": "neutral",
+    "accent": "accent",
+    "info": "info",
+}
+_VIEW_KIND = {
+    "idle": "neutral",
+    "running": "accent",
+    "ok": "accepted",
+    "bad": "wrong",
+    "warn": "starred",
+    "neutral": "neutral",
 }
 
 
-def status_meta(status: str) -> tuple[str, str]:
-    return _STATUS_TEXT.get((status or "").upper(), (status or "未知", "text_tertiary"))
+@dataclass
+class CaseView:
+    name: str = ""
+    tone: str = "neutral"
+    text: str = ""
+    time_text: str = ""
+    input_text: str = ""
+    expected: str = ""
+    actual: str = ""
+    detail: str = ""
 
 
-def _color(token: str) -> str:
-    pal = palette()
-    return getattr(pal, token, pal.text_secondary)
+@dataclass
+class JudgeView:
+    kind: str = "idle"
+    pill: str = "空闲"
+    title: str = "尚未运行"
+    meta: str = ""
+    detail: str = ""
+    cases: list[CaseView] = field(default_factory=list)
+    failing: list[CaseView] = field(default_factory=list)
+    compile_log: str = ""
+    stdout: str = ""
+    stderr: str = ""
 
 
-def _bg(token: str) -> str:
-    pal = palette()
-    return getattr(pal, f"{token}_soft", pal.surface_alt)
+# ----------------------------------------------------------------- conversions
+_STATUS_VIEW: dict[str, tuple[str, str, str]] = {
+    "ACCEPTED": ("ok", "已通过", "Accepted"),
+    "WRONG_ANSWER": ("bad", "未通过", "答案错误"),
+    "COMPILE_ERROR": ("bad", "未通过", "编译错误"),
+    "RUNTIME_ERROR": ("bad", "未通过", "运行错误"),
+    "TIME_LIMIT_EXCEEDED": ("bad", "未通过", "超时"),
+    "MEMORY_LIMIT_EXCEEDED": ("bad", "未通过", "内存超限"),
+    "PARTIAL_ACCEPTED": ("warn", "部分得分", "部分通过"),
+    "PRESENTATION_ERROR": ("warn", "未通过", "格式错误"),
+    "OUTPUT_LIMIT_EXCEEDED": ("bad", "未通过", "输出超限"),
+    "NON_ZERO_EXIT_CODE": ("bad", "未通过", "非零退出"),
+    "SEGMENTATION_FAULT": ("bad", "未通过", "段错误"),
+    "MULTIPLE_ERROR": ("bad", "未通过", "多处错误"),
+    "NEUTRAL": ("ok", "调试完成", "调试完成"),
+}
 
 
-class _CaseLine(QFrame):
-    def __init__(self, row: CaseRow, parent: QWidget | None = None) -> None:
+def _case_tone(result: str) -> tuple[str, str]:
+    text = (result or "").upper()
+    if text in ("AC", "ACCEPTED", "NEUTRAL", ""):
+        return "ok", "通过"
+    if text in ("WA", "WRONG_ANSWER"):
+        return "bad", "答案错误"
+    if text in ("RE", "RUNTIME_ERROR", "SEGMENTATION_FAULT", "NON_ZERO_EXIT_CODE"):
+        return "bad", "运行错误"
+    if text in ("TLE", "TIME_LIMIT_EXCEEDED"):
+        return "bad", "超时"
+    if text in ("MLE", "MEMORY_LIMIT_EXCEEDED"):
+        return "warn", "内存超限"
+    if text in ("CE", "COMPILE_ERROR"):
+        return "bad", "编译错误"
+    return "warn", text or "未通过"
+
+
+def _fmt_memory(num_bytes: int) -> str:
+    if num_bytes <= 0:
+        return ""
+    if num_bytes >= 1024 * 1024:
+        return f"{num_bytes / 1024 / 1024:.1f} MB"
+    return f"{num_bytes / 1024:.0f} KB"
+
+
+def _fmt_time(seconds: float) -> str:
+    if seconds <= 0:
+        return ""
+    return f"{seconds * 1000:.0f} ms"
+
+
+def view_from_judge(result: JudgeResult, full_score: float | None = None) -> JudgeView:
+    status = (result.status or "").upper()
+    kind, pill, title = _STATUS_VIEW.get(
+        status, ("warn", status or "—", status or "未知状态")
+    )
+    compile_log = "" if result.compile.success else (result.compile.log or result.compile.error)
+    if compile_log:
+        kind, pill, title = "bad", "未通过", "编译错误"
+
+    meta: list[str] = []
+    if result.score is not None:
+        meta.append(
+            f"{result.score:g} / {full_score:g} 分" if full_score else f"{result.score:g} 分"
+        )
+    if result.time_sec:
+        meta.append(_fmt_time(result.time_sec))
+    if result.memory_bytes:
+        meta.append(_fmt_memory(result.memory_bytes))
+
+    cases: list[CaseView] = []
+    failing: list[CaseView] = []
+    sample_no = test_no = 0
+    for case in result.cases:
+        ctone, ctext = _case_tone(case.result)
+        if case.is_public:
+            sample_no += 1
+            name = f"样例 {sample_no}"
+        else:
+            test_no += 1
+            name = f"测试点 {test_no}"
+        row = CaseView(name=name, tone=ctone, text=ctext, time_text=_fmt_time(case.time_sec))
+        cases.append(row)
+        if ctone != "ok":
+            detail = case.error or case.stderr or ""
+            if not detail and case.exceed:
+                detail = f"超出限制：{case.exceed}"
+            failing.append(CaseView(
+                name=name, tone=ctone, text=ctext, time_text=row.time_text,
+                actual=case.stdout if case.shown else "",
+                detail=detail,
+            ))
+
+    detail = ""
+    if not cases and not compile_log:
+        detail = "判题尚未完成或平台未返回用例明细" if result.is_final else "正在判题…"
+    return JudgeView(
+        kind=kind, pill=pill, title=title, meta=" · ".join(meta), detail=detail,
+        cases=cases, failing=failing, compile_log=compile_log,
+    )
+
+
+_SOLVE_VIEW: dict[str, tuple[str, str, str]] = {
+    "AC": ("ok", "已通过", "样例全部通过"),
+    "UNVERIFIED": ("warn", "未验证", "题面无样例"),
+    "SAMPLE_FAILED": ("bad", "未通过", "样例未通过"),
+    "COMPILE_ERROR": ("bad", "未通过", "编译错误"),
+    "PROVIDER_ERROR": ("bad", "已中断", "模型调用失败"),
+    "GENERATED": ("ok", "已生成", "代码已生成"),
+    "CANCELLED": ("neutral", "已取消", "任务已取消"),
+    "UNSUPPORTED": ("warn", "不支持", "该题型暂不支持"),
+}
+
+
+def view_from_solve(result: SolveResult) -> JudgeView:
+    status = (result.status or "").upper()
+    kind, pill, title = _SOLVE_VIEW.get(status, ("warn", status or "—", status or "未知结果"))
+    cases: list[CaseView] = []
+    failing: list[CaseView] = []
+    for index, item in enumerate(result.cases or []):
+        ctone, ctext = _case_tone(str(item.get("status") or ""))
+        name = str(item.get("name") or f"样例 {index + 1}")
+        elapsed = float(item.get("elapsed_ms") or 0)
+        row = CaseView(
+            name=name, tone=ctone, text=ctext,
+            time_text=f"{elapsed:.0f} ms" if elapsed > 0 else "",
+        )
+        cases.append(row)
+        if ctone != "ok":
+            failing.append(CaseView(
+                name=name, tone=ctone, text=ctext, time_text=row.time_text,
+                expected=str(item.get("expected") or ""),
+                actual=str(item.get("actual") or ""),
+                detail=str(item.get("stderr") or ""),
+            ))
+
+    meta: list[str] = []
+    if cases:
+        passed = sum(1 for c in cases if c.tone == "ok")
+        meta.append(f"{len(cases)} 个样例 · {passed} 个通过")
+    if result.attempts:
+        meta.append(f"{result.attempts} 轮")
+    compile_log = result.compile_log or ""
+    title_text = f"{title} · PTA 在线调试" if kind == "ok" else title
+    return JudgeView(
+        kind=kind, pill=pill, title=title_text, meta=" · ".join(meta),
+        detail=result.detail if not cases and not compile_log else "",
+        cases=cases, failing=failing, compile_log=compile_log,
+    )
+
+
+def view_from_debug(outcome: DebugOutcome, test_input: str = "", expected: str = "") -> JudgeView:
+    status = (outcome.status or "").upper()
+    if outcome.ok:
+        kind, pill, title = "ok", "AC", "调试通过"
+    elif status == "COMPILE_ERROR":
+        kind, pill, title = "bad", "CE", "编译错误"
+    elif status in ("WA", "RE", "TLE", "MLE"):
+        kind = "bad"
+        pill = status
+        title = {"WA": "答案错误", "RE": "运行错误", "TLE": "超时", "MLE": "内存超限"}[status]
+    elif status == "ENV_ERROR":
+        kind, pill, title = "bad", "错误", "调试请求失败"
+    else:
+        kind, pill, title = "warn", status or "—", outcome.detail or "调试未通过"
+
+    meta: list[str] = []
+    if outcome.time_sec:
+        meta.append(_fmt_time(outcome.time_sec))
+    if outcome.memory_bytes:
+        meta.append(_fmt_memory(outcome.memory_bytes))
+
+    failing: list[CaseView] = []
+    if not outcome.ok and status != "COMPILE_ERROR":
+        failing.append(CaseView(
+            name="自定义输入", tone=kind if kind != "ok" else "bad",
+            text="未通过", input_text=test_input,
+            expected=expected, actual=outcome.stdout,
+            detail=outcome.stderr or outcome.detail,
+        ))
+    detail = "" if failing or meta or outcome.compile_log else (outcome.detail or "")
+    return JudgeView(
+        kind=kind, pill=pill, title=title, meta=" · ".join(meta), detail=detail,
+        failing=failing, compile_log=outcome.compile_log or "",
+        stdout=outcome.stdout if not failing else "",
+        stderr=outcome.stderr if not failing else "",
+    )
+
+
+# -------------------------------------------------------------------- widgets
+class _Field(QWidget):
+    """Label + monospaced block used inside failure diffs."""
+
+    def __init__(self, label: str, text: str, tone: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.row = row
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, SPACE_SM, 0, SPACE_SM)
-        layout.setSpacing(4)
-
-        head = QHBoxLayout()
-        head.setSpacing(SPACE_SM)
-        self.name_label = QLabel(row.name, self)
-        self.name_label.setFont(QFont(FONT_UI, 9))
-        self.state_label = QLabel(status_meta(row.status)[0], self)
-        self.state_label.setFont(QFont(FONT_UI, 8, QFont.Weight.DemiBold))
-        self.time_label = QLabel(f"{row.elapsed_ms:.0f} ms" if row.elapsed_ms else "", self)
-        self.time_label.setFont(QFont(FONT_MONO, 8))
-        head.addWidget(self.name_label, 1)
-        head.addWidget(self.state_label)
-        head.addWidget(self.time_label)
-        layout.addLayout(head)
-
-        self.diff_label: QLabel | None = None
-        if row.status not in ("AC", "ACCEPTED") and (row.expected or row.actual or row.stderr):
-            self.diff_label = QLabel(self._diff_text(row), self)
-            self.diff_label.setFont(QFont(FONT_MONO, 8))
-            self.diff_label.setWordWrap(True)
-            self.diff_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            layout.addWidget(self.diff_label)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
+        self._tone = tone
+        self.title_label = QLabel(label, self)
+        self.block = MonoBlock(text or "（空）", self)
+        layout.addWidget(self.title_label)
+        layout.addWidget(self.block)
         self.apply_theme()
-
-    @staticmethod
-    def _diff_text(row: CaseRow) -> str:
-        parts = []
-        if row.expected:
-            parts.append(f"期望  {row.expected.strip()[:160]}")
-        if row.actual:
-            parts.append(f"实际  {row.actual.strip()[:160]}")
-        if row.stderr:
-            parts.append(f"错误  {row.stderr.strip()[:160]}")
-        return "\n".join(parts)
 
     def apply_theme(self) -> None:
         pal = palette()
-        _label, token = status_meta(self.row.status)
-        self.setStyleSheet(f"QFrame {{ background: transparent; border: none; }}")
-        self.name_label.setStyleSheet(f"color: {pal.text_secondary}; background: transparent;")
-        self.state_label.setStyleSheet(
-            f"color: {_color(token)}; background: transparent; font-weight: 600;"
-        )
-        self.time_label.setStyleSheet(f"color: {pal.text_tertiary}; background: transparent;")
-        if self.diff_label is not None:
-            self.diff_label.setStyleSheet(
-                f"color: {pal.text_secondary}; background: {pal.code_bg}; padding: 6px 8px; "
-                f"border-radius: 6px; font-family: {FONT_MONO};"
-            )
+        style_label(self.title_label, color=pal.text_tertiary, size=11)
+        if self._tone == "bad":
+            self.block.set_tone(pal.danger)
+        elif self._tone == "ok":
+            self.block.set_tone(pal.success)
+        else:
+            self.block.set_tone(None)
 
 
-class JudgePanel(QWidget):
-    """Right-hand lower panel showing verification & judge feedback."""
-
-    repair_requested = pyqtSignal()
-    submit_requested = pyqtSignal()
-    verify_requested = pyqtSignal()
-
-    def __init__(self, parent: QWidget | None = None) -> None:
+class _CaseRow(QFrame):
+    def __init__(self, case: CaseView, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._state = JudgeState()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(SPACE_SM)
-
-        self.banner = QFrame(self)
-        self.banner.setObjectName("judgeBanner")
-        self.banner.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        banner_layout = QVBoxLayout(self.banner)
-        banner_layout.setContentsMargins(SPACE_MD, SPACE_SM, SPACE_MD, SPACE_SM)
-        banner_layout.setSpacing(2)
-        self.title_label = QLabel("尚未验证", self.banner)
-        self.title_label.setFont(QFont(FONT_UI, 10, QFont.Weight.DemiBold))
-        self.detail_label = QLabel("解题后会自动在本地沙箱跑题面样例", self.banner)
-        self.detail_label.setFont(QFont(FONT_UI, 8))
-        self.detail_label.setWordWrap(True)
-        banner_layout.addWidget(self.title_label)
-        banner_layout.addWidget(self.detail_label)
-        layout.addWidget(self.banner)
-
-        self.cases_box = QWidget(self)
-        self.cases_container = QVBoxLayout(self.cases_box)
-        self.cases_container.setContentsMargins(0, 0, 0, 0)
-        self.cases_container.setSpacing(0)
-        layout.addWidget(self.cases_box)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(9, 4, 9, 4)
+        layout.setSpacing(8)
+        self.name_label = QLabel(case.name, self)
+        self.pill = StatusPill(case.text, _PILL_KIND.get(case.tone, "neutral"), self)
+        self.pill.setFixedHeight(20)
+        self.time_label = QLabel(case.time_text, self)
+        layout.addWidget(self.name_label)
         layout.addStretch(1)
-
-        actions = QHBoxLayout()
-        actions.setSpacing(SPACE_SM)
-        self.verify_button = FlatButton("本地验证", "secondary", parent=self)
-        self.verify_button.clicked.connect(self.verify_requested.emit)
-        self.repair_button = FlatButton("回灌修复", "secondary", parent=self)
-        self.repair_button.clicked.connect(self.repair_requested.emit)
-        self.submit_button = FlatButton("提交到 PTA", "primary", parent=self)
-        self.submit_button.clicked.connect(self.submit_requested.emit)
-        actions.addWidget(self.verify_button)
-        actions.addStretch(1)
-        actions.addWidget(self.repair_button)
-        actions.addWidget(self.submit_button)
-        layout.addLayout(actions)
+        layout.addWidget(self.pill)
+        layout.addWidget(self.time_label)
         self.apply_theme()
 
-    def set_state(self, state: JudgeState) -> None:
-        self._state = state
-        self.title_label.setText(state.title or "尚未验证")
-        self.detail_label.setText(state.detail or "")
-        self.detail_label.setVisible(bool(state.detail))
+    def apply_theme(self) -> None:
+        pal = palette()
+        self.setStyleSheet(
+            f"_CaseRow {{ background: {pal.surface_alt}; border: none; border-radius: {RADIUS_SM}px; }}"
+        )
+        style_label(self.name_label, color=pal.text_secondary, size=12)
+        style_label(self.time_label, color=pal.text_tertiary, size=11)
+        self.pill.apply_theme()
 
-        while self.cases_container.count():
-            item = self.cases_container.takeAt(0)
+
+class _FailureBlock(QFrame):
+    def __init__(self, case: CaseView, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 9, 10, 9)
+        layout.setSpacing(7)
+
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        self.name_label = QLabel(case.name, self)
+        self.pill = StatusPill(case.text, _PILL_KIND.get(case.tone, "neutral"), self)
+        head.addWidget(self.name_label)
+        head.addStretch(1)
+        head.addWidget(self.pill)
+        layout.addLayout(head)
+
+        if case.input_text:
+            layout.addWidget(_Field("失败用例输入", case.input_text, "", self))
+        if case.expected or case.actual:
+            two = QHBoxLayout()
+            two.setSpacing(8)
+            if case.expected:
+                two.addWidget(_Field("期望输出", case.expected, "ok", self), 1)
+            if case.actual:
+                two.addWidget(_Field("实际输出", case.actual, "bad", self), 1)
+            layout.addLayout(two)
+        if case.detail:
+            layout.addWidget(_Field("错误信息", case.detail, "bad", self))
+        if not (case.input_text or case.expected or case.actual or case.detail):
+            note = QLabel(
+                "平台未公开该测试点的输入与输出；可对照题面与样例自查边界情况，或修改代码后重新提交。", self
+            )
+            note.setWordWrap(True)
+            note.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+            self._note = note
+            layout.addWidget(note)
+        else:
+            self._note = None
+        self.apply_theme()
+
+    def apply_theme(self) -> None:
+        pal = palette()
+        self.setStyleSheet(
+            f"_FailureBlock {{ background: {pal.surface_alt}; border: 1px solid {pal.border}; "
+            f"border-radius: {RADIUS_MD}px; }}"
+        )
+        style_label(self.name_label, color=pal.text, size=12, weight=600)
+        self.pill.apply_theme()
+        if getattr(self, "_note", None) is not None:
+            style_label(self._note, color=pal.text_tertiary, size=12, wrap=True)
+        refresh_children(self)
+
+
+class JudgePanel(QFrame):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(14, 13, 14, 12)
+        outer.setSpacing(9)
+
+        head = QHBoxLayout()
+        head.setSpacing(9)
+        self.pill = StatusPill("空闲", "neutral", self)
+        self.title_label = QLabel("尚未运行", self)
+        self.meta_label = QLabel("", self)
+        head.addWidget(self.pill)
+        head.addWidget(self.title_label)
+        head.addStretch(1)
+        head.addWidget(self.meta_label)
+        outer.addLayout(head)
+
+        self.detail_label = QLabel("", self)
+        self.detail_label.setWordWrap(True)
+        self.detail_label.setVisible(False)
+        outer.addWidget(self.detail_label)
+
+        self.scroll = QScrollArea(self)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.items = QWidget()
+        self.items.setObjectName("judgeItems")
+        self.items_layout = QVBoxLayout(self.items)
+        self.items_layout.setContentsMargins(0, 0, 0, 0)
+        self.items_layout.setSpacing(8)
+        self.scroll.setWidget(self.items)
+        outer.addWidget(self.scroll, 1)
+
+        self._view = JudgeView()
+        self.set_view(self._view)
+        self.apply_theme()
+
+    # ---------------------------------------------------------------- public
+    def set_view(self, view: JudgeView) -> None:
+        self._view = view
+        self.pill.set_tone(_VIEW_KIND.get(view.kind, "neutral"), view.pill)
+        self.title_label.setText(view.title)
+        self.meta_label.setText(view.meta)
+        self.meta_label.setVisible(bool(view.meta))
+        self.detail_label.setText(view.detail)
+        self.detail_label.setVisible(bool(view.detail))
+        self._rebuild(view)
+
+    def current_view(self) -> JudgeView:
+        return self._view
+
+    # ---------------------------------------------------------------- layout
+    def _clear(self) -> None:
+        while self.items_layout.count():
+            item = self.items_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
                 widget.hide()
                 widget.setParent(None)
                 widget.deleteLater()
 
-        for row in list(state.failing) + [c for c in state.cases if c not in state.failing][:12]:
-            self.cases_container.addWidget(_CaseLine(row, self.cases_box))
+    def _empty(self, title: str, hint: str, icon: str = "terminal") -> None:
+        state = EmptyState(title, hint, icon=icon, compact=True)
+        state.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.items_layout.addWidget(state)
+        self.items_layout.addStretch(1)
 
-        has_code = state.kind != "idle"
-        self.verify_button.setEnabled(has_code)
-        self.submit_button.setEnabled(has_code)
-        self.repair_button.setVisible(bool(state.failing))
-        if state.kind == "done" and state.status == "ACCEPTED":
-            self.submit_button.setText("再次提交")
+    def _section(self, title: str, text: str, tone_color: str | None = None) -> None:
+        pal = palette()
+        label = QLabel(title)
+        style_label(label, color=pal.text_tertiary, size=11)
+        self.items_layout.addWidget(label)
+        self.items_layout.addWidget(MonoBlock(text or "（空）", tone_color=tone_color))
+
+    def _rebuild(self, view: JudgeView) -> None:
+        self._clear()
+        if view.kind == "idle":
+            self._empty(
+                view.title or "尚未运行",
+                view.detail or "点击「解题」生成代码，或「在线调试」「提交到 PTA」查看判题结果",
+                icon="terminal",
+            )
+            return
+        if view.kind == "running" and not view.cases and not view.failing and not view.stdout:
+            self._empty(view.title or "正在处理", view.detail or "结果会自动显示在这里", icon="spark")
+            return
+        if view.failing:
+            for case in view.failing:
+                self.items_layout.addWidget(_FailureBlock(case))
+            for case in view.cases:
+                if case.tone == "ok":
+                    self.items_layout.addWidget(_CaseRow(case))
         else:
-            self.submit_button.setText("提交到 PTA")
-        self.apply_theme()
+            for case in view.cases:
+                self.items_layout.addWidget(_CaseRow(case))
+        if view.compile_log:
+            self._section("编译输出", view.compile_log, palette().danger)
+        if view.stdout:
+            self._section("标准输出", view.stdout)
+        if view.stderr:
+            self._section("标准错误", view.stderr, palette().danger)
+        self.items_layout.addStretch(1)
 
+    # ----------------------------------------------------------------- theme
     def apply_theme(self) -> None:
         pal = palette()
-        state = self._state
-        if state.kind == "idle":
-            fg, bg = pal.text_secondary, pal.surface_alt
-        elif state.kind == "error":
-            fg, bg = pal.danger, pal.danger_soft
-        else:
-            _label, token = status_meta(state.status)
-            fg, bg = _color(token), _bg(token)
-        self.banner.setStyleSheet(
-            f"QFrame#judgeBanner {{ background: {bg}; border: none; border-radius: {RADIUS_MD}px; }}"
+        self.setStyleSheet(
+            f"JudgePanel {{ background: {pal.surface}; border: 1px solid {pal.border}; "
+            f"border-radius: {RADIUS_LG}px; }}"
         )
-        self.title_label.setStyleSheet(f"color: {fg}; background: transparent;")
-        self.detail_label.setStyleSheet(f"color: {pal.text_secondary}; background: transparent;")
-        for line in self.findChildren(_CaseLine):
-            line.apply_theme()
+        style_label(self.title_label, color=pal.text, size=13, weight=700)
+        style_label(self.meta_label, color=pal.text_secondary, size=11)
+        style_label(self.detail_label, color=pal.text_secondary, size=12, wrap=True)
+        self.pill.apply_theme()
+
+        self.scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QWidget#judgeItems { background: transparent; }"
+            + scrollbar_qss()
+        )
+        viewport = self.scroll.viewport()
+        viewport.setAutoFillBackground(True)
+        view_palette = viewport.palette()
+        view_palette.setColor(QPalette.ColorRole.Window, QColor(pal.surface))
+        viewport.setPalette(view_palette)
+        refresh_children(self)
+        # Empty-state labels are plain QLabels; rebuild them so their colours follow the theme.
+        self.set_view(self._view)

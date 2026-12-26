@@ -1,4 +1,19 @@
-"""Read-only PTA protocol client: problem sets, problem parsing and SQLite caching."""
+"""PTA protocol client built against the platform's real API semantics.
+
+Every method maps to one verified endpoint (see docs/PTA_PROTOCOL.md):
+
+    GET  passport.pintia.cn/api/u/current            current user
+    GET  /api/problem-sets                           my problem sets + examId map
+    GET  /api/problem-sets/{psid}/exams              exam, compilers, permission
+    GET  /api/problem-sets/{psid}/problem-summaries  counts per problem type
+    GET  /api/problem-sets/{psid}/exam-problems      full statements + samples
+    GET  /api/problem-sets/{psid}/exam-problem-list  lightweight list (paged)
+    GET  /api/problem-sets/{psid}/exam-problem-status whole-set status in one call
+    GET  /api/problem-sets/{psid}/last-submissions   latest submission incl. source
+    GET  /api/problem-sets/{psid}/submissions        history (cursor paging)
+    GET  /api/submissions/{sid}                      judge detail
+    POST /api/exams/{examId}/exam-submissions        submit (and online debug)
+"""
 
 from __future__ import annotations
 
@@ -6,15 +21,35 @@ import json
 import re
 import sqlite3
 from datetime import datetime, timezone
-from typing import Any, Iterable
+from typing import Any
 
-from app.core.pta.models import Problem, ProblemSet, ProblemType, Sample, SUPPORTED_TYPES
+import httpx
+
+from app.core.pta.compilers import DEFAULT_COMPILER
+from app.core.pta.models import (
+    CompileResult,
+    JudgeCase,
+    JudgeResult,
+    Problem,
+    ProblemSet,
+    ProblemType,
+    Sample,
+    Submission,
+)
 from app.core.pta.session import SessionKeeper
-from app.infra.db import connect
 from app.infra.logger import logger
 
-CHOICE_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
+class PtaError(RuntimeError):
+    """Protocol-level failure with a human-readable Chinese message."""
+
+    def __init__(self, message: str, status_code: int | None = None, code: str = "") -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+
+
+# --- statement parsing ------------------------------------------------------
 _FENCED_SAMPLE_RE = re.compile(
     r"(?:输入样例|样例输入|Sample\s+Input)\s*\d*\s*[:：]?\s*\n"
     r"(?:```[a-zA-Z]*\s*\n)?(.*?)\n?\s*```\s*\n?\s*"
@@ -28,10 +63,12 @@ _PLAIN_SAMPLE_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _COMMENT_PAREN_RE = re.compile(r"[（(][^）)]*(?:[=＝]|[\u4e00-\u9fff])[^）)]*[）)]")
+_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
+_CHOICE_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
 def clean_sample_text(text: str) -> str:
-    """Strip inline explanatory annotations such as '(repeat=2)' or '（说明）' from PTA samples."""
+    """Strip explanatory annotations such as ``(repeat=2)`` from legacy samples."""
     lines: list[str] = []
     for line in (text or "").splitlines():
         cleaned = _COMMENT_PAREN_RE.sub("", line).rstrip()
@@ -40,30 +77,7 @@ def clean_sample_text(text: str) -> str:
     return "\n".join(lines)
 
 
-def _unwrap(payload: Any) -> Any:
-    if isinstance(payload, dict) and "data" in payload:
-        return payload["data"]
-    return payload
-
-
-def _as_list(payload: Any, *keys: str) -> list[dict[str, Any]]:
-    value = _unwrap(payload)
-    for _ in range(3):
-        if isinstance(value, list):
-            return [item for item in value if isinstance(item, dict)]
-        if isinstance(value, dict):
-            for key in keys:
-                if key in value and isinstance(value[key], (list, dict)):
-                    value = value[key]
-                    break
-            else:
-                return []
-        else:
-            return []
-    return []
-
-
-def _walk(obj: Any) -> Iterable[Any]:
+def _walk(obj: Any):
     if isinstance(obj, dict):
         yield obj
         for value in obj.values():
@@ -74,13 +88,13 @@ def _walk(obj: Any) -> Iterable[Any]:
 
 
 def find_choices(config: dict[str, Any]) -> list[tuple[str, str]]:
-    """Find choice options in problemConfig.*Config.choices."""
+    """Locate objective-question options inside ``problemConfig.*Config.choices``."""
     for node in _walk(config):
         choices = node.get("choices")
         if isinstance(choices, list) and choices:
             result: list[tuple[str, str]] = []
             for idx, item in enumerate(choices):
-                label = CHOICE_LABELS[idx] if idx < len(CHOICE_LABELS) else str(idx + 1)
+                label = _CHOICE_LABELS[idx] if idx < len(_CHOICE_LABELS) else str(idx + 1)
                 if isinstance(item, dict):
                     label = str(item.get("label") or item.get("option") or label).strip()
                     text = str(item.get("content") or item.get("text") or item.get("value") or "").strip()
@@ -94,28 +108,22 @@ def find_choices(config: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def ensure_choices(content: str, config: dict[str, Any]) -> str:
-    """Append A./B./... options when content only holds the question stem."""
+    """Append ``A. … B. …`` options when the statement only carries the stem."""
     if not config or re.search(r"(?m)^\s*A[\.、\)]", content):
         return content
     choices = find_choices(config)
     if not choices:
         return content
-    lines = "\n".join(f"{label}. {text}" for label, text in choices)
-    return f"{content.rstrip()}\n\n{lines}"
+    return f"{content.rstrip()}\n\n" + "\n".join(f"{label}. {text}" for label, text in choices)
 
 
 def extract_samples(content: str, config: dict[str, Any]) -> list[Sample]:
-    """Extract samples from problemConfig first, then from the problem statement."""
-    samples: list[Sample] = []
-
+    """Samples come from ``exampleTestDatas`` first, then from the statement text."""
     for node in _walk(config):
-        raw_samples = (
-            node.get("exampleTestDatas")
-            or node.get("samples")
-            or node.get("sampleList")
-        )
-        if isinstance(raw_samples, list) and raw_samples:
-            for item in raw_samples:
+        raw = node.get("exampleTestDatas") or node.get("samples") or node.get("sampleList")
+        if isinstance(raw, list) and raw:
+            samples = []
+            for item in raw:
                 if not isinstance(item, dict):
                     continue
                 inp = item.get("input") or item.get("sampleInput") or item.get("stdin") or ""
@@ -123,268 +131,720 @@ def extract_samples(content: str, config: dict[str, Any]) -> list[Sample]:
                 if str(inp) or str(out):
                     samples.append(Sample(input=str(inp).rstrip("\n"), output=str(out).rstrip("\n")))
             if samples:
-                return _cleaned_samples(samples)
-        inp = node.get("sampleInput") or node.get("stdin")
-        out = node.get("sampleOutput") or node.get("stdout")
-        if inp is not None or out is not None:
-            samples.append(Sample(input=str(inp or "").rstrip("\n"), output=str(out or "").rstrip("\n")))
-            return _cleaned_samples(samples)
-
+                return samples
+    samples = []
     for pattern in (_FENCED_SAMPLE_RE, _PLAIN_SAMPLE_RE):
         for match in pattern.finditer(content or ""):
-            samples.append(Sample(input=match.group(1).strip(), output=match.group(2).strip()))
+            samples.append(Sample(input=clean_sample_text(match.group(1)), output=clean_sample_text(match.group(2))))
         if samples:
             break
-    return _cleaned_samples(samples)
+    return samples
 
 
-def _cleaned_samples(samples: list[Sample]) -> list[Sample]:
-    return [
-        Sample(input=clean_sample_text(s.input), output=clean_sample_text(s.output))
-        for s in samples
-    ]
+def extract_problem_config(config: dict[str, Any]) -> dict[str, int]:
+    """Pull limits out of ``problemConfig.programmingProblemConfig``."""
+    node = {}
+    for item in _walk(config):
+        if "timeLimit" in item or "memoryLimit" in item:
+            node = item
+            break
+    return {
+        "time_limit_ms": int(node.get("timeLimit") or 0),
+        "memory_limit_kb": int(node.get("memoryLimit") or 0),
+        "code_size_limit_kb": int(node.get("codeSizeLimit") or 0),
+    }
 
 
-def extract_title(content: str) -> str:
-    for line in (content or "").splitlines():
-        text = line.strip()
-        if text:
-            return re.sub(r"^\d+[-.、]\s*", "", text)[:120]
-    return ""
+def parse_judge_detail(payload: Any, submission_id: str = "") -> JudgeResult:
+    """Parse ``GET /api/submissions/{sid}`` (or the custom-test variant) into a JudgeResult."""
+    data = payload.get("data", payload) if isinstance(payload, dict) else {}
+    if not isinstance(data, dict):
+        return JudgeResult(submission_id=submission_id)
+    sub = data.get("submission", data) if isinstance(data.get("submission"), dict) else data
+    if not isinstance(sub, dict):
+        return JudgeResult(submission_id=submission_id)
+
+    result = JudgeResult(
+        submission_id=str(sub.get("id") or submission_id),
+        status=str(sub.get("status") or ""),
+        score=sub.get("score"),
+        compiler=str(sub.get("compiler") or ""),
+        time_sec=float(sub.get("time") or 0.0),
+        memory_bytes=int(sub.get("memory") or 0),
+        submitted_at=str(sub.get("submitAt") or ""),
+        judged_at=str(sub.get("judgeAt") or ""),
+        raw=data,
+    )
+    public_cases = data.get("publicCases")
+    if isinstance(public_cases, dict):
+        result.public_cases = {str(k): bool(v) for k, v in public_cases.items()}
+
+    for content in sub.get("judgeResponseContents") or []:
+        if not isinstance(content, dict):
+            continue
+        prog = content.get("programmingJudgeResponseContent") or {}
+        if not isinstance(prog, dict):
+            continue
+        compile_raw = prog.get("compilationResult")
+        if isinstance(compile_raw, dict):
+            result.compile = CompileResult(
+                success=bool(compile_raw.get("success")),
+                log=str(compile_raw.get("log") or ""),
+                error=str(compile_raw.get("error") or ""),
+            )
+        for cid, case in (prog.get("testcaseJudgeResults") or {}).items():
+            if not isinstance(case, dict):
+                continue
+            result.cases.append(JudgeCase(
+                name=str(cid),
+                result=str(case.get("result") or ""),
+                score=float(case.get("testcaseScore") or 0),
+                time_sec=float(case.get("time") or 0.0),
+                memory_bytes=int(case.get("memory") or 0),
+                exit_code=int(case.get("exitcode") or 0),
+                signal=int(case.get("termsig") or 0),
+                stdout=str(case.get("stdout") or ""),
+                stderr=str(case.get("stderr") or ""),
+                error=str(case.get("error") or ""),
+                exceed=str(case.get("exceed") or ""),
+                is_public=result.public_cases.get(str(cid), False),
+                shown=bool(case.get("showOutput")),
+            ))
+        break
+    return result
+
+
+def _local_time(value: str) -> str:
+    """PTA returns UTC ISO strings; store local 'YYYY-MM-DD HH:MM:SS'."""
+    text = (value or "").strip()
+    if not text:
+        return ""
+    try:
+        stamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return text[:19].replace("T", " ")
 
 
 class PtaClient:
+    """Stateless wrapper over one authenticated SessionKeeper.
+
+    PTA throttles bursts (HTTP 429 "您访问得太快啦").  Every request is spaced
+    by a shared minimum interval and retried with backoff on 429 / 5xx.
+    """
+
+    #: Minimum seconds between two requests from this client.
+    min_interval: float = 0.35
+    max_retries: int = 3
+
     def __init__(self, session: SessionKeeper) -> None:
         self.session = session
+        self._last_request = 0.0
 
-    def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        resp = self.session.client.get(path, params=params)
-        resp.raise_for_status()
+    def _pace(self) -> None:
+        import time
+
+        wait = self.min_interval - (time.monotonic() - self._last_request)
+        if wait > 0:
+            time.sleep(wait)
+        self._last_request = time.monotonic()
+
+    # ------------------------------------------------------------ transport
+    def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        """Perform a request and normalise platform errors.
+
+        PTA answers unknown/unauthorised paths with HTTP 406 and an empty body,
+        permission failures with HTTP 403 + ``PERMISSION_DENIED``, and rate
+        limits with HTTP 429.
+        """
+        import time
+
+        resp: httpx.Response | None = None
+        for attempt in range(self.max_retries + 1):
+            self._pace()
+            try:
+                resp = self.session.client.request(method, path, **kwargs)
+            except httpx.HTTPError as exc:
+                if attempt < self.max_retries:
+                    time.sleep(0.8 * (attempt + 1))
+                    continue
+                raise PtaError(f"网络错误：{exc}") from exc
+            if resp.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
+                time.sleep(1.2 * (attempt + 1))
+                continue
+            break
+        assert resp is not None
+
+        if resp.status_code == 429:
+            raise PtaError("请求过于频繁（429），请稍后再试", 429, "RATE_LIMITED")
+        if resp.status_code == 406:
+            raise PtaError("PTA 接口返回 406（未登录或接口不可用）", 406, "NOT_AVAILABLE")
+        if resp.status_code == 401:
+            raise PtaError("登录状态已失效，请重新登录", 401, "NOT_LOGGED_IN")
+        if resp.status_code >= 400:
+            code = ""
+            message = ""
+            try:
+                body = resp.json()
+                if isinstance(body, dict):
+                    err = body.get("error") or {}
+                    code = str(err.get("code") or body.get("code") or "")
+                    message = str(err.get("message") or body.get("message") or "")
+            except ValueError:
+                pass
+            if resp.status_code == 403:
+                raise PtaError(message or "无操作权限", 403, code or "PERMISSION_DENIED")
+            if "GATEWAY_WRONG_CAPTCHA" in code or "GATEWAY_WRONG_CAPTCHA" in resp.text:
+                raise PtaError("触发平台风控，请稍后再试", resp.status_code, "RISK_CONTROL")
+            raise PtaError(
+                f"接口返回 {resp.status_code}{('：' + message) if message else ''}",
+                resp.status_code, code,
+            )
         try:
             return resp.json()
         except ValueError as exc:
-            logger.warning("接口返回非 JSON: %s %s", path, resp.status_code)
-            raise RuntimeError(f"接口返回非 JSON（{resp.status_code}）: {path}") from exc
+            raise PtaError("接口返回非 JSON", resp.status_code, "NOT_JSON") from exc
 
-    def list_problem_sets(self, limit: int = 100, only_active: bool = True) -> list[dict[str, Any]]:
-        # filter is mandatory: empty string for all, or {"endAtAfter":"<UTC ISO>"} for active sets
-        time_point = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-        flt = json.dumps({"endAtAfter": time_point}, separators=(",", ":")) if only_active else ""
+    def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        return self._request("GET", path, params=params)
+
+    # --------------------------------------------------------------- account
+    def current_user(self) -> dict[str, Any]:
+        """Return the signed-in user object from passport.
+
+        The endpoint answers protobuf unless ``Accept: application/json`` is sent.
+        """
+        base = self.session.settings.pta.passport_api_url.rstrip("/")
+        payload = self._request(
+            "GET", f"{base}/api/u/current",
+            headers={"Accept": "application/json;charset=UTF-8"},
+        )
+        user = payload.get("user") if isinstance(payload, dict) else None
+        return user if isinstance(user, dict) else {}
+
+    def current_user_id(self) -> str:
+        return str(self.current_user().get("id") or "")
+
+    # ----------------------------------------------------------- problem sets
+    def list_problem_sets(self, limit: int = 100, only_active: bool = False) -> list[ProblemSet]:
+        """My problem sets; ``filter`` is mandatory (``{}`` for all)."""
+        flt = "{}"
+        if only_active:
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            flt = json.dumps({"endAtAfter": now}, separators=(",", ":"))
         data = self._get(
             "/api/problem-sets",
             params={"filter": flt, "limit": limit, "order_by": "END_AT", "asc": "true"},
         )
-        payload = _unwrap(data) if isinstance(data, dict) else {}
-        exam_ids = payload.get("examIdByProblemSetId") or {} if isinstance(payload, dict) else {}
-        sets = _as_list(data, "problemSets", "list", "records")
-        for item in sets:
-            if "examId" not in item and item.get("id") in exam_ids:
-                item["examId"] = exam_ids[item["id"]]
-        return sets
+        exam_map = (data or {}).get("examIdByProblemSetId") or {}
+        result: list[ProblemSet] = []
+        for item in (data or {}).get("problemSets") or []:
+            psid = str(item.get("id") or "")
+            if not psid:
+                continue
+            result.append(ProblemSet(
+                id=psid,
+                title=str(item.get("name") or item.get("title") or ""),
+                exam_id=str(exam_map.get(psid) or item.get("examId") or "") or None,
+                kind=str(item.get("type") or ""),
+                status=str(item.get("status") or ""),
+                time_type=str(item.get("timeType") or ""),
+                start_at=item.get("startAt"),
+                end_at=item.get("endAt"),
+                organization=str(item.get("organizationName") or ""),
+                owner=str(item.get("ownerNickname") or ""),
+                scoring_rule=str(item.get("scoringRule") or ""),
+                manageable=bool(item.get("manageable")),
+            ))
+        return result
 
-    def get_problem_set_exams(self, problem_set_id: str) -> dict[str, Any]:
-        data = _unwrap(self._get(f"/api/problem-sets/{problem_set_id}/exams"))
-        return data if isinstance(data, dict) else {}
-
-    def get_problem_summaries(self, problem_set_id: str) -> dict[str, int]:
-        data = _unwrap(self._get(f"/api/problem-sets/{problem_set_id}/problem-summaries"))
-        summaries = data.get("summaries", {}) if isinstance(data, dict) else {}
-        if not isinstance(summaries, dict):
-            return {}
+    def get_problem_set_meta(self, problem_set_id: str) -> dict[str, Any]:
+        """Exam container + allowed compilers + permission for one problem set."""
+        data = self._get(f"/api/problem-sets/{problem_set_id}/exams") or {}
+        exam = data.get("exam") or {}
+        ps = data.get("problemSet") or {}
+        cfg = ps.get("problemSetConfig") or {}
+        permission = data.get("permission") or {}
         return {
-            str(ptype): int((info or {}).get("total", 0)) if isinstance(info, dict) else int(info)
-            for ptype, info in summaries.items()
+            "exam_id": str(exam.get("id") or ""),
+            "exam_score": float(exam.get("score") or 0),
+            "exam_status": str(exam.get("status") or ""),
+            "exam_ended": bool(exam.get("ended")),
+            "exam_start_at": exam.get("startAt"),
+            "exam_end_at": exam.get("endAt"),
+            "accept_count": int(exam.get("acceptCount") or 0),
+            "status": str(data.get("status") or ""),
+            "permission": int(permission.get("permission") or 0),
+            "compilers": [str(c) for c in (cfg.get("compilers") or [])],
+            "enable_custom_test": bool(cfg.get("enableCustomTestData", True)),
+            "scoring_rule": str(cfg.get("scoringRule") or ""),
+            "problem_set_type": str(ps.get("type") or ""),
+            "name": str(ps.get("name") or ""),
+            "server_time": str(data.get("serverTime") or ""),
         }
 
+    def get_summaries(self, problem_set_id: str) -> dict[str, dict[str, float]]:
+        """``{problemType: {total, totalScore}}`` for the whole set."""
+        data = self._get(f"/api/problem-sets/{problem_set_id}/problem-summaries") or {}
+        summaries = data.get("summaries") or {}
+        result: dict[str, dict[str, float]] = {}
+        for ptype, info in summaries.items():
+            if isinstance(info, dict):
+                result[str(ptype)] = {
+                    "total": float(info.get("total") or 0),
+                    "total_score": float(info.get("totalScore") or 0),
+                }
+            else:
+                result[str(ptype)] = {"total": float(info or 0), "total_score": 0.0}
+        return result
+
+    # -------------------------------------------------------------- problems
     def list_exam_problems(
         self,
         problem_set_id: str,
-        exam_id: str | None = None,
-        problem_type: ProblemType | None = None,
+        problem_type: ProblemType | str | None = None,
     ) -> list[Problem]:
+        """Full statements for one problem type (or all when ``problem_type`` is None)."""
         params: dict[str, Any] = {}
-        if problem_type:
-            params["problem_type"] = problem_type.value
-        raw = self._get(f"/api/problem-sets/{problem_set_id}/exam-problems", params=params)
-        items = _as_list(raw, "problemSetProblems", "problems", "examProblems", "list")
-        return [
-            self.parse_problem(item, problem_set_id, problem_type, index)
+        if problem_type is not None:
+            params["problem_type"] = getattr(problem_type, "value", str(problem_type))
+        data = self._get(f"/api/problem-sets/{problem_set_id}/exam-problems", params=params) or {}
+        labels = data.get("examLabelByProblemSetProblemId") or {}
+        orgs = data.get("organizationById") or {}
+        items = data.get("problemSetProblems") or []
+        problems = [
+            self.parse_problem(item, problem_set_id, labels, orgs, index)
             for index, item in enumerate(items)
         ]
+        return problems
 
-    def fetch_exam_problems(self, problem_set_id: str) -> list[Problem]:
-        """Fetch all supported types using summaries to verify completeness."""
-        summaries = self.get_problem_summaries(problem_set_id)
+    def fetch_all_problems(self, problem_set_id: str) -> list[Problem]:
+        """Fetch every supported problem type, verifying counts against summaries."""
+        summaries = self.get_summaries(problem_set_id)
         problems: list[Problem] = []
-        for name, expected_total in summaries.items():
+        for type_name, info in summaries.items():
             try:
-                ptype = ProblemType(name)
+                ptype = ProblemType(type_name)
             except ValueError:
                 continue
-            if ptype not in SUPPORTED_TYPES:
-                continue
-            fetched = self.list_exam_problems(problem_set_id, problem_type=ptype)
-            if expected_total and len(fetched) != expected_total:
+            fetched = self.list_exam_problems(problem_set_id, ptype)
+            expected = int(info.get("total") or 0)
+            if expected and len(fetched) != expected:
                 logger.warning(
                     "题目集 %s 题型 %s 数量不一致：期望 %d，实际 %d",
-                    problem_set_id, name, expected_total, len(fetched),
+                    problem_set_id, type_name, expected, len(fetched),
                 )
             problems.extend(fetched)
-        self.cache_problems(problems)
         return problems
 
     @staticmethod
     def parse_problem(
         raw: dict[str, Any],
         problem_set_id: str,
-        fallback_type: ProblemType | None = None,
+        labels: dict[str, str] | None = None,
+        organizations: dict[str, Any] | None = None,
         order_index: int = 0,
     ) -> Problem:
-        type_value = str(raw.get("problemType") or raw.get("type") or "")
+        type_value = str(raw.get("problemType") or raw.get("type") or "PROGRAMMING")
         try:
             problem_type = ProblemType(type_value)
         except ValueError:
-            problem_type = fallback_type or ProblemType.PROGRAMMING
-        content = str(raw.get("content") or "")
+            problem_type = ProblemType.PROGRAMMING
+        content = str(raw.get("content") or raw.get("description") or "")
         config = raw.get("problemConfig") or raw.get("config") or {}
         if not isinstance(config, dict):
             config = {}
-        problem_id = str(
-            raw.get("problemSetProblemId")
-            or raw.get("id")
-            or raw.get("problemId")
-            or f"{problem_set_id}-{order_index}"
-        )
+        pid = str(raw.get("id") or raw.get("problemSetProblemId") or raw.get("problemId") or "")
+        labels = labels or {}
+        org_id = str(raw.get("authorOrganizationId") or "")
+        org = (organizations or {}).get(org_id) or {}
+        compiler_raw = str(raw.get("compiler") or "")
+        limits = extract_problem_config(config)
         return Problem(
-            id=problem_id,
+            id=pid,
             problem_set_id=problem_set_id,
             problem_type=problem_type,
-            order_index=int(raw.get("orderIndex") or raw.get("index") or order_index),
-            title=str(raw.get("title") or extract_title(content)),
+            label=str(labels.get(pid) or raw.get("label") or raw.get("examLabel") or ""),
+            title=str(raw.get("title") or ""),
             content=ensure_choices(content, config),
-            config=config,
-            samples=extract_samples(content, config),
             score=float(raw.get("score") or 0),
+            difficulty=int(raw.get("difficulty") or 0),
+            accept_count=int(raw.get("acceptCount") or 0),
+            submit_count=int(raw.get("submitCount") or 0),
+            order_index=int(raw.get("problemPoolIndex") or raw.get("orderIndex") or order_index),
+            compiler="" if compiler_raw in ("", "NO_COMPILER") else compiler_raw,
+            problem_status=str(raw.get("problemStatus") or ""),
+            samples=extract_samples(content, config),
+            time_limit_ms=limits["time_limit_ms"],
+            memory_limit_kb=limits["memory_limit_kb"],
+            code_size_limit_kb=limits["code_size_limit_kb"],
+            author=str(raw.get("author") or ""),
+            organization=str(org.get("name") or ""),
         )
 
+    def list_exam_problem_brief(
+        self,
+        problem_set_id: str,
+        problem_type: ProblemType | str | None = None,
+        page: int = 0,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        """Lightweight list (no statements); returns ``{total, problems, labels}``."""
+        params: dict[str, Any] = {"page": page, "limit": min(max(limit, 1), 200)}
+        if problem_type is not None:
+            params["problem_type"] = getattr(problem_type, "value", str(problem_type))
+        data = self._get(f"/api/problem-sets/{problem_set_id}/exam-problem-list", params=params) or {}
+        labels = data.get("examLabelByProblemSetProblemId") or {}
+        problems = [
+            self.parse_problem(item, problem_set_id, labels, None, index)
+            for index, item in enumerate(data.get("problemSetProblems") or [])
+        ]
+        return {"total": int(data.get("total") or 0), "problems": problems, "labels": labels}
+
+    # ---------------------------------------------------------------- status
+    def get_problem_status(self, problem_set_id: str) -> dict[str, str]:
+        """Whole-set status in one call: ``{problemSetProblemId: problemSubmissionStatus}``."""
+        data = self._get(f"/api/problem-sets/{problem_set_id}/exam-problem-status") or {}
+        result: dict[str, str] = {}
+        for item in data.get("problemStatus") or []:
+            if isinstance(item, dict) and item.get("id"):
+                result[str(item["id"])] = str(item.get("problemSubmissionStatus") or "")
+        return result
+
+    # ----------------------------------------------------------- submissions
+    def get_last_submission(self, problem_set_id: str, problem_id: str) -> dict[str, Any] | None:
+        """Latest submission for one problem, including the submitted source code."""
+        data = self._get(
+            f"/api/problem-sets/{problem_set_id}/last-submissions",
+            params={"problem_set_problem_id": problem_id},
+        ) or {}
+        sub = data.get("submission")
+        return sub if isinstance(sub, dict) else None
+
+    def list_my_submissions(
+        self,
+        problem_set_id: str,
+        user_id: str,
+        limit: int = 100,
+        max_pages: int = 20,
+    ) -> list[Submission]:
+        """All of the user's submissions in one problem set (cursor paging)."""
+        flt = json.dumps({"userId": user_id}, separators=(",", ":"))
+        collected: list[Submission] = []
+        before = ""
+        for _ in range(max_pages):
+            params: dict[str, Any] = {"limit": min(max(limit, 1), 200), "filter": flt}
+            if before:
+                params["before"] = before
+            data = self._get(f"/api/problem-sets/{problem_set_id}/submissions", params=params) or {}
+            items = data.get("submissions") or []
+            if not isinstance(items, list) or not items:
+                break
+            for item in items:
+                collected.append(self.parse_submission(item))
+            if not data.get("hasBefore"):
+                break
+            before = str(items[-1].get("id") or "")
+            if not before:
+                break
+        return collected
+
     @staticmethod
-    def cache_problem_sets(sets: list[dict[str, Any]]) -> None:
+    def parse_submission(raw: dict[str, Any]) -> Submission:
+        try:
+            ptype = ProblemType(str(raw.get("problemType") or "PROGRAMMING"))
+        except ValueError:
+            ptype = ProblemType.PROGRAMMING
+        return Submission(
+            id=str(raw.get("id") or ""),
+            problem_set_problem_id=str(raw.get("problemSetProblemId") or ""),
+            problem_type=ptype,
+            status=str(raw.get("status") or ""),
+            score=raw.get("score"),
+            compiler=str(raw.get("compiler") or ""),
+            time_sec=float(raw.get("time") or 0.0),
+            memory_bytes=int(raw.get("memory") or 0),
+            submitted_at=_local_time(str(raw.get("submitAt") or "")),
+            judged_at=_local_time(str(raw.get("judgeAt") or "")),
+            is_preview=bool(raw.get("previewSubmission")),
+        )
+
+    def get_submission_detail(
+        self,
+        submission_id: str,
+        custom_test: bool = False,
+    ) -> JudgeResult:
+        """Judge detail; ``custom_test=True`` reads the online-debug result."""
+        params = {"custom_test_data_submission": "true"} if custom_test else None
+        payload = self._get(f"/api/submissions/{submission_id}", params=params)
+        return parse_judge_detail(payload, submission_id)
+
+    # ------------------------------------------------------------ submission
+    def submit_program(
+        self,
+        exam_id: str,
+        problem_id: str,
+        code: str,
+        compiler: str = DEFAULT_COMPILER,
+        problem_type: ProblemType = ProblemType.PROGRAMMING,
+        test_input: str | None = None,
+    ) -> str:
+        """Submit a program; when ``test_input`` is given it becomes an online debug run.
+
+        Returns the submission id. Online debug uses the same endpoint with an
+        extra ``customTestData`` block and does not affect the score.
+        """
+        detail_key = "programmingSubmissionDetail"
+        if problem_type == ProblemType.CODE_COMPLETION:
+            detail_key = "codeCompletionSubmissionDetail"
+        detail: dict[str, Any] = {
+            "problemId": "0",
+            "problemSetProblemId": problem_id,
+            detail_key: {"program": code, "compiler": compiler},
+        }
+        if test_input is not None:
+            content = test_input if test_input.endswith("\n") else f"{test_input}\n"
+            detail["customTestData"] = {"hasCustomTestData": True, "content": content}
+        body = {"problemType": problem_type.value, "details": [detail]}
+        data = self._request("POST", f"/api/exams/{exam_id}/exam-submissions", json=body)
+        submission_id = self._extract_submission_id(data)
+        if not submission_id:
+            raise PtaError("提交成功但未返回 submissionId")
+        return submission_id
+
+    def submit_answers(
+        self,
+        exam_id: str,
+        problem_type: ProblemType,
+        answers: dict[str, dict[str, Any]],
+    ) -> None:
+        """Objective questions are upserted as a whole set per problem type."""
+        from app.core.pta.models import DETAIL_KEYS
+
+        detail_key = DETAIL_KEYS.get(problem_type)
+        if not detail_key:
+            raise PtaError(f"不支持的题型：{problem_type.value}")
+        details = [
+            {"problemId": "0", "problemSetProblemId": pid, detail_key: payload}
+            for pid, payload in answers.items()
+        ]
+        if not details:
+            raise PtaError("没有可提交的答案")
+        body = {"problemType": problem_type.value, "details": details}
+        self._request("POST", f"/api/exams/{exam_id}/exam-submissions", json=body)
+
+    def end_exam(self, exam_id: str) -> None:
+        """Hand in the exam (irreversible for objective questions)."""
+        self._request("PUT", f"/api/exams/{exam_id}/end")
+
+    @staticmethod
+    def _extract_submission_id(data: Any) -> str:
+        if not isinstance(data, dict):
+            return ""
+        for key in ("submissionId", "submission_id"):
+            if data.get(key):
+                return str(data[key])
+        payload = data.get("data", data)
+        if isinstance(payload, dict):
+            for key in ("id", "submissionId", "submission_id"):
+                if payload.get(key):
+                    return str(payload[key])
+            first = payload.get("submissions")
+            if isinstance(first, list) and first and isinstance(first[0], dict):
+                return str(first[0].get("id") or first[0].get("submissionId") or "")
+        return ""
+
+
+# --- local cache helpers ----------------------------------------------------
+class ProblemStore:
+    """SQLite cache for problem sets and problems (schema in app.infra.db)."""
+
+    @staticmethod
+    def save_problem_set(item: ProblemSet) -> None:
+        from app.infra.db import connect
+
         with connect() as conn:
-            conn.executemany(
+            conn.execute(
                 """
-                INSERT INTO problem_sets (id, title, exam_id, course, end_at)
-                VALUES (:id, :title, :exam_id, :course, :end_at)
+                INSERT INTO problem_sets
+                    (id, title, exam_id, kind, status, time_type, start_at, end_at,
+                     organization, owner, scoring_rule, permission, compilers_json,
+                     enable_custom_test, total_problems, total_score, exam_ended, manageable)
+                VALUES (:id, :title, :exam_id, :kind, :status, :time_type, :start_at, :end_at,
+                        :organization, :owner, :scoring_rule, :permission, :compilers_json,
+                        :enable_custom_test, :total_problems, :total_score, :exam_ended, :manageable)
                 ON CONFLICT(id) DO UPDATE SET
-                    title=excluded.title, exam_id=excluded.exam_id,
-                    course=excluded.course, end_at=excluded.end_at,
+                    title=excluded.title, exam_id=excluded.exam_id, kind=excluded.kind,
+                    status=excluded.status, time_type=excluded.time_type,
+                    start_at=excluded.start_at, end_at=excluded.end_at,
+                    organization=excluded.organization, owner=excluded.owner,
+                    scoring_rule=excluded.scoring_rule, permission=excluded.permission,
+                    compilers_json=excluded.compilers_json,
+                    enable_custom_test=excluded.enable_custom_test,
+                    total_problems=excluded.total_problems, total_score=excluded.total_score,
+                    exam_ended=excluded.exam_ended, manageable=excluded.manageable,
                     cached_at=datetime('now')
                 """,
-                [
-                    {
-                        "id": str(item.get("id") or item.get("problemSetId") or ""),
-                        "title": str(item.get("title") or item.get("name") or ""),
-                        "exam_id": str(item.get("examId") or "") or None,
-                        "course": str(item.get("courseName") or item.get("course") or ""),
-                        "end_at": str(item.get("endAt") or "") or None,
-                    }
-                    for item in sets
-                    if item.get("id") or item.get("problemSetId")
-                ],
+                {
+                    "id": item.id, "title": item.title, "exam_id": item.exam_id,
+                    "kind": item.kind, "status": item.status, "time_type": item.time_type,
+                    "start_at": item.start_at, "end_at": item.end_at,
+                    "organization": item.organization, "owner": item.owner,
+                    "scoring_rule": item.scoring_rule, "permission": item.permission,
+                    "compilers_json": json.dumps(item.compilers, ensure_ascii=False),
+                    "enable_custom_test": 1 if item.enable_custom_test else 0,
+                    "total_problems": item.total_problems, "total_score": item.total_score,
+                    "exam_ended": 1 if item.exam_ended else 0,
+                    "manageable": 1 if item.manageable else 0,
+                },
             )
 
     @staticmethod
-    def cache_problems(problems: list[Problem]) -> None:
+    def load_problem_sets() -> list[ProblemSet]:
+        from app.infra.db import connect
+
+        with connect() as conn:
+            rows = conn.execute("SELECT * FROM problem_sets ORDER BY cached_at DESC").fetchall()
+        result: list[ProblemSet] = []
+        for row in rows:
+            try:
+                compilers = json.loads(row["compilers_json"] or "[]")
+            except (ValueError, sqlite3.Error, TypeError):
+                compilers = []
+            result.append(ProblemSet(
+                id=row["id"], title=row["title"] or "", exam_id=row["exam_id"],
+                kind=row["kind"] or "", status=row["status"] or "",
+                time_type=row["time_type"] or "", start_at=row["start_at"], end_at=row["end_at"],
+                organization=row["organization"] or "", owner=row["owner"] or "",
+                scoring_rule=row["scoring_rule"] or "", permission=int(row["permission"] or 0),
+                compilers=list(compilers), enable_custom_test=bool(row["enable_custom_test"]),
+                total_problems=int(row["total_problems"] or 0),
+                total_score=float(row["total_score"] or 0),
+                exam_ended=bool(row["exam_ended"]), manageable=bool(row["manageable"]),
+            ))
+        return result
+
+    @staticmethod
+    def save_problems(problems: list[Problem]) -> None:
+        from app.infra.db import connect
+
+        if not problems:
+            return
         with connect() as conn:
             conn.executemany(
                 """
                 INSERT INTO problems
-                    (id, problem_set_id, problem_type, order_index, title, content, config_json, samples_json, score)
-                VALUES (:id, :problem_set_id, :problem_type, :order_index, :title, :content, :config_json, :samples_json, :score)
+                    (id, problem_set_id, problem_type, label, title, content, score, difficulty,
+                     accept_count, submit_count, order_index, compiler, problem_status,
+                     samples_json, time_limit_ms, memory_limit_kb, code_size_limit_kb,
+                     author, organization, cached_at)
+                VALUES
+                    (:id, :problem_set_id, :problem_type, :label, :title, :content, :score, :difficulty,
+                     :accept_count, :submit_count, :order_index, :compiler, :problem_status,
+                     :samples_json, :time_limit_ms, :memory_limit_kb, :code_size_limit_kb,
+                     :author, :organization, datetime('now'))
                 ON CONFLICT(id) DO UPDATE SET
-                    problem_type=excluded.problem_type, order_index=excluded.order_index,
-                    title=excluded.title, content=excluded.content,
-                    config_json=excluded.config_json, samples_json=excluded.samples_json,
-                    score=excluded.score
+                    problem_set_id=excluded.problem_set_id, problem_type=excluded.problem_type,
+                    label=excluded.label, title=excluded.title, content=excluded.content,
+                    score=excluded.score, difficulty=excluded.difficulty,
+                    accept_count=excluded.accept_count, submit_count=excluded.submit_count,
+                    order_index=excluded.order_index, compiler=excluded.compiler,
+                    problem_status=excluded.problem_status, samples_json=excluded.samples_json,
+                    time_limit_ms=excluded.time_limit_ms, memory_limit_kb=excluded.memory_limit_kb,
+                    code_size_limit_kb=excluded.code_size_limit_kb,
+                    author=excluded.author, organization=excluded.organization,
+                    cached_at=datetime('now')
                 """,
                 [
                     {
-                        "id": p.id,
-                        "problem_set_id": p.problem_set_id,
-                        "problem_type": p.problem_type.value,
-                        "order_index": p.order_index,
-                        "title": p.title,
-                        "content": p.content,
-                        "config_json": json.dumps(p.config, ensure_ascii=False),
+                        "id": p.id, "problem_set_id": p.problem_set_id,
+                        "problem_type": p.problem_type.value, "label": p.label,
+                        "title": p.title, "content": p.content, "score": p.score,
+                        "difficulty": p.difficulty, "accept_count": p.accept_count,
+                        "submit_count": p.submit_count, "order_index": p.order_index,
+                        "compiler": p.compiler, "problem_status": p.problem_status,
                         "samples_json": json.dumps([s.model_dump() for s in p.samples], ensure_ascii=False),
-                        "score": p.score,
+                        "time_limit_ms": p.time_limit_ms, "memory_limit_kb": p.memory_limit_kb,
+                        "code_size_limit_kb": p.code_size_limit_kb,
+                        "author": p.author, "organization": p.organization,
                     }
                     for p in problems
                 ],
             )
 
     @staticmethod
-    def load_cached_problems(problem_set_id: str) -> list[Problem]:
+    def update_statuses(problem_set_id: str, statuses: dict[str, str]) -> int:
+        """Apply the whole-set status map from exam-problem-status."""
+        from app.infra.db import connect
+
+        if not statuses:
+            return 0
+        with connect() as conn:
+            conn.executemany(
+                "UPDATE problems SET problem_status=? WHERE id=? AND problem_set_id=?",
+                [(status, pid, problem_set_id) for pid, status in statuses.items()],
+            )
+            return conn.total_changes
+
+    @staticmethod
+    def load_problems(problem_set_id: str) -> list[Problem]:
+        from app.infra.db import connect
+
         with connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM problems WHERE problem_set_id=? ORDER BY order_index",
+                "SELECT * FROM problems WHERE problem_set_id=? ORDER BY order_index, id",
                 (problem_set_id,),
             ).fetchall()
         result: list[Problem] = []
         for row in rows:
             try:
-                result.append(
-                    Problem(
-                        id=row["id"],
-                        problem_set_id=row["problem_set_id"],
-                        problem_type=ProblemType(row["problem_type"]),
-                        order_index=row["order_index"],
-                        title=row["title"],
-                        content=row["content"],
-                        config=json.loads(row["config_json"] or "{}"),
-                        samples=[Sample(**s) for s in json.loads(row["samples_json"] or "[]")],
-                        score=float(row["score"] or 0),
-                        starred=bool(row["starred"]),
-                    )
-                )
+                samples = [Sample(**s) for s in json.loads(row["samples_json"] or "[]")]
             except (ValueError, sqlite3.Error, TypeError):
-                logger.warning("跳过损坏的题目缓存 id=%s", row["id"])
+                samples = []
+            try:
+                ptype = ProblemType(row["problem_type"])
+            except ValueError:
+                ptype = ProblemType.PROGRAMMING
+            result.append(Problem(
+                id=row["id"], problem_set_id=row["problem_set_id"], problem_type=ptype,
+                label=row["label"] or "", title=row["title"] or "", content=row["content"] or "",
+                score=float(row["score"] or 0), difficulty=int(row["difficulty"] or 0),
+                accept_count=int(row["accept_count"] or 0),
+                submit_count=int(row["submit_count"] or 0),
+                order_index=int(row["order_index"] or 0),
+                compiler=row["compiler"] or "", problem_status=row["problem_status"] or "",
+                samples=samples, time_limit_ms=int(row["time_limit_ms"] or 0),
+                memory_limit_kb=int(row["memory_limit_kb"] or 0),
+                code_size_limit_kb=int(row["code_size_limit_kb"] or 0),
+                author=row["author"] or "", organization=row["organization"] or "",
+                starred=bool(row["starred"]) if "starred" in row.keys() else False,
+                cached_at=row["cached_at"] or "",
+            ))
         return result
 
     @staticmethod
-    def set_starred(problem_id: str, starred: bool) -> None:
+    def toggle_star(problem_id: str) -> bool:
+        """Flip the local favourite flag and return the new value."""
+        from app.infra.db import connect
+
+        with connect() as conn:
+            row = conn.execute(
+                "SELECT starred FROM problems WHERE id=?", (problem_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            new_value = 0 if row["starred"] else 1
+            conn.execute("UPDATE problems SET starred=? WHERE id=?", (new_value, problem_id))
+        return bool(new_value)
+
+    @staticmethod
+    def set_status(problem_id: str, status: str) -> None:
+        """Persist the latest platform status for one problem (after a submission)."""
+        from app.infra.db import connect
+
         with connect() as conn:
             conn.execute(
-                "UPDATE problems SET starred=? WHERE id=?",
-                (1 if starred else 0, problem_id),
+                "UPDATE problems SET problem_status=? WHERE id=?", (status, problem_id)
             )
-
-    @staticmethod
-    def get_custom_tests(problem_id: str) -> list[Sample]:
-        with connect() as conn:
-            rows = conn.execute(
-                "SELECT input, output FROM custom_tests WHERE problem_id=? ORDER BY id",
-                (problem_id,),
-            ).fetchall()
-        return [Sample(input=row["input"], output=row["output"]) for row in rows]
-
-    @staticmethod
-    def add_custom_test(problem_id: str, input_text: str, output_text: str) -> None:
-        with connect() as conn:
-            conn.execute(
-                "INSERT INTO custom_tests (problem_id, input, output) VALUES (?, ?, ?)",
-                (problem_id, input_text, output_text),
-            )
-
-    @staticmethod
-    def delete_custom_test(test_id: int) -> None:
-        with connect() as conn:
-            conn.execute("DELETE FROM custom_tests WHERE id=?", (test_id,))
-
-    @staticmethod
-    def custom_test_rows(problem_id: str) -> list[dict[str, Any]]:
-        with connect() as conn:
-            rows = conn.execute(
-                "SELECT id, input, output FROM custom_tests WHERE problem_id=? ORDER BY id",
-                (problem_id,),
-            ).fetchall()
-        return [dict(row) for row in rows]

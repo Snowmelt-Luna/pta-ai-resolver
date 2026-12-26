@@ -1,120 +1,124 @@
-# 架构设计
+# 架构说明
 
-## 设计目标
+## 1. 设计原则
 
-1. **轻量**：面向普通用户，双击即用，无浏览器驱动、无本地大模型、无后台服务。
-2. **可验证**：模型只负责生成候选，正确性由 AST 审查 + Windows 沙箱 + PTA 判题三层物理判定。
-3. **可控**：交卷门禁、串行节流、手工编辑、失败回灌，每一步都可观察可干预。
-4. **安全**：凭据 DPAPI 加密，国内/海外流量隔离，敏感数据不进入项目目录与 Git。
+1. **数据来自平台**：做题状态取 `exam-problem-status`、语言取题集 `compilers`、提交与判题走官方接口；本地 SQLite 只做秒开缓存。
+2. **错误在官方评测机暴露**：模型只负责生成候选代码，正确性由 **PTA 在线调试**（不计分、不写历史、与评测机同环境）和真实判题两层物理判定；本机无需安装任何编译器。
+3. **UI 与网络彻底分离**：所有网络、AI、同步任务在线程池执行，结果通过 `pyqtSignal` 回 UI 线程；主线程零阻塞。
+4. **自绘界面**：窗口壳与全部页面控件自绘，颜色全部来自设计令牌，亮 / 暗两套调色板完整定义。
 
-## 四层架构
+## 2. 分层
 
-```mermaid
-flowchart TB
-    subgraph UI["表现层 · 仅主线程"]
-        FW["FluentWindow"]
-        LI["LoginDialog · QWebEngineView"]
-        IF["Overview / Exams / Solver / History / Settings"]
-        TM["ThemeManager · qconfig"]
-    end
-    subgraph APP["编排层"]
-        EB["EventBus · pyqtSignal"]
-        TC["TaskCoordinator · QThreadPool"]
-        FL["FeedbackLoop"]
-    end
-    subgraph CORE["领域层"]
-        SK["SessionKeeper + LoginFlow"]
-        PC["PtaClient + cookie_import"]
-        CP["CloudProvider + Prompts + SolverLoop"]
-        SB["AST Guard + SandboxRunner"]
-        SM["Submitter"]
-    end
-    subgraph INFRA["基础设施层"]
-        DB[("SQLite · resolver.db")]
-        DS["SecretStore · DPAPI"]
-        CFG["Settings · pydantic"]
-        LOG["Logger · RotatingFileHandler"]
-    end
-
-    FW --> IF --> EB
-    FW --> LI --> SK
-    EB --> TC --> CP
-    TC --> SB
-    TC --> SM
-    FL --> SM
-    FL --> CP
-    SK --> DS
-    PC --> DB
-    SM --> DB
-    CP --> CFG
-    LOG --> DB
+```
+┌────────────────────────────────────────────────────────────────┐
+│ 表现层 app/ui                                                   │
+│  main_window.py   无边框 QMainWindow + 顶部横栏 + 引导/异常弹窗  │
+│  window_geometry  默认 1920×1080 尺寸计算（按屏幕可用区夹取）    │
+│  interface/       workbench · solver · records · settings       │
+│  widgets/         components · glyphs · message_box · toast ·   │
+│                   onboarding · code_editor · statement_view ·   │
+│                   judge_panel · login_dialog · flow_layout      │
+│  theme/           tokens（设计令牌）· fonts（HarmonyOS Sans）·   │
+│                   theme_manager · native                        │
+├────────────────────────────────────────────────────────────────┤
+│ 编排层 app/core                                                 │
+│  coordinator.py   TaskCoordinator + QThreadPool（AI 并发）       │
+│  task_queue.py    批量任务状态（单题取消 / 进度计数）            │
+│  tasks.py         run_async：QRunnable → 信号回 UI 线程          │
+│  sync_worker.py   SyncWorker(QThread)：题集/状态/提交历史同步    │
+│  events.py        EventBus（status/progress/session/logout）     │
+├────────────────────────────────────────────────────────────────┤
+│ 领域层 app/core                                                 │
+│  pta/client.py    PtaClient（限频 + 429 重试）· ProblemStore     │
+│  pta/runner.py    PtaRunner：在线调试 / 正式提交 / 判题轮询      │
+│  pta/sync.py      同步与进度聚合（SetProgress / filter_problems）│
+│  pta/session.py   SessionKeeper：Cookie + 双重判活              │
+│  pta/login.py     LoginFlow：内置浏览器登录状态机                │
+│  pta/compilers.py 36 个编译器表（展示名、扩展名、是否编译型）     │
+│  pta/models.py    Problem / ProblemSet / JudgeResult / ...       │
+│  pta/image_*.py   题面图片地址解析、磁盘缓存、视觉 data URL       │
+│  solver/provider.py  OpenAI 兼容 Provider（含多模态 image_url）  │
+│  solver/prompts.py   按语言/题型的 Prompt 与反馈格式化           │
+│  solver/loop.py      SolverLoop：生成 → 在线调试 → 反馈修复循环   │
+├────────────────────────────────────────────────────────────────┤
+│ 基础设施 app/infra                                              │
+│  db.py (SQLite 表 + 自动迁移) · secure_store.py (DPAPI)          │
+│  config.py (pydantic Settings) · logger.py (滚动日志 + 总线)     │
+│  errors.py (全局异常钩子 + 去重 + UI 线程桥)                     │
+└────────────────────────────────────────────────────────────────┘
 ```
 
-## 模块职责
+## 3. 关键模块
 
 | 模块 | 职责 |
 |---|---|
-| `app/ui/main_window.py` | FluentWindow 外壳、五个导航页装配、启动判活与资源清理 |
-| `app/ui/widgets/login_dialog.py` | 独立登录弹窗，承载 `QWebEngineView` 与取消操作 |
-| `app/ui/interface/exams_interface.py` | 题目集异步刷新、题面预览、SQLite 缓存 |
-| `app/ui/interface/solver_interface.py` | 解题台：单题/批量解题、可编辑代码、提交、判题回灌、交卷 |
-| `app/core/events.py` | 全局信号总线，解耦 UI 与后台任务 |
-| `app/core/coordinator.py` | `QThreadPool` 并发解题调度，上限取 `solver.ai_concurrency` |
-| `app/core/feedback_loop.py` | 判题失败回灌修复 + 手工代码本地校验提交 |
-| `app/core/pta/login.py` | 登录状态机：官方页 → Cookie 采集 → 双重判活 → 持久化 → 自动关闭 |
-| `app/core/pta/session.py` | 按 `(name, domain, path)` 管理 Cookie，DPAPI 读写与双重判活 |
-| `app/core/pta/cookie_import.py` | 从 QtWebEngine 持久 Cookie SQLite 兜底读取 HttpOnly Cookie |
-| `app/core/pta/client.py` | 拉题接口、选项补齐、样例提取与清洗、SQLite 缓存 |
-| `app/core/pta/submitter.py` | 客观题整卷 upsert、编程题逐题提交、判题轮询与落库、交卷门禁 |
-| `app/core/solver/provider.py` | OpenAI 兼容 Chat Completions 客户端与 JSON 提取 |
-| `app/core/solver/prompts.py` | 客观题 / 编程题分流 Prompt 与失败反馈格式化 |
-| `app/core/solver/loop.py` | 生成 → AST 审查 → 样例验证 → 多轮修复闭环 |
-| `app/core/sandbox/ast_guard.py` | AST 静态安全审查 |
-| `app/core/sandbox/win_runner.py` | Win32 Job Object 内存/超时受限子进程执行器 |
-| `app/infra/db.py` | SQLite schema 与连接上下文 |
-| `app/infra/secure_store.py` | Windows DPAPI 加密存储 |
-| `app/infra/config.py` | pydantic 配置模型与官方核实的 API 预设 |
+| `app/ui/main_window.py` | 无边框窗口（`FramelessWindowHint` + `startSystemMove/Resize` + 8 个拖拽柄）、DWM 圆角与深色边框、顶部横栏、页面装配、启动判活与同步编排、账号菜单、主题切换 |
+| `app/ui/interface/solver.py` | 三栏工作台：题目列表（多选/收藏/筛选）、题面、代码 + 判题；解题/在线调试/提交的动作编排；草稿自动保存；批量队列条 |
+| `app/ui/widgets/judge_panel.py` | 判题视图模型（`JudgeView`）与三种后端结果到视图的转换（`view_from_judge` / `view_from_solve` / `view_from_debug`）；失败用例优先展示 |
+| `app/ui/widgets/statement_view.py` | PTA Markdown 子集渲染（围栏代码、图片、标题、行内代码、粗体），占位符分段避免二次转义 |
+| `app/ui/widgets/code_editor.py` | 行号侧栏、当前行高亮、多语言关键字高亮（含块注释状态）、主题化占位文字 |
+| `app/ui/widgets/glyphs.py` | 24×24 线性矢量图标（`paint_glyph`）+ `GlyphIcon` / `IconBadge`，空态、弹窗、提示、引导共用 |
+| `app/ui/widgets/message_box.py` | 统一 `MessageBox`：info / success / warning / error / confirm，语义徽标、可复制错误详情、破坏性操作红色按钮 |
+| `app/ui/widgets/toast.py` | `ToastHost` 窗口级浮层 + `toast()`：顶部居中堆叠、悬停暂停、自动淡出，替代 `InfoBar` |
+| `app/ui/widgets/onboarding.py` | 四步新手引导覆盖层（品牌渐变侧栏 + 步骤页 + 圆点指示），`settings.onboarding_done` 持久化 |
+| `app/ui/theme/fonts.py` | 加载 `app/resources/fonts` 下三字重 HarmonyOS Sans SC，失败时回退系统字体；`app_font()` 全局默认字体 |
+| `app/ui/window_geometry.py` | `default_window_size()` / `centered_position()`：优先 1920×1080，按屏幕可用区夹取并居中 |
+| `app/infra/errors.py` | `install_exception_hooks()` 接管 `sys.excepthook` 与 `threading.excepthook`，Qt 信号回 UI 线程；`report_exception()` 供后台回调使用 |
+| `app/core/pta/runner.py` | `debug()`（`customTestData` + `custom_test_data_submission=true`）、`submit()`、`submit_objective()`、判题轮询与落库 |
+| `app/core/pta/sync.py` | `sync_problem_sets / sync_problems / refresh_statuses / sync_submissions / sync_all`；`load_progress / load_all_progress / overall_progress / filter_problems` |
+| `app/core/solver/loop.py` | `solve(exam_id, problem, compiler)`、`repair()`、`verify_code()`；每轮生成后 `debug_samples` 全部样例，失败用 `format_debug_feedback` 回灌 |
+| `app/core/coordinator.py` | 单个任务：建独立 `SessionKeeper + PtaClient + PtaRunner + SolverLoop`；队列状态与 UI 信号 |
 
-## 线程模型
+## 4. 线程与信号
 
-| 对象 | 所在线程 | 约束 |
-|---|---|---|
-| `QWidget` / `QWebEngineView` | 主线程 | 严禁工作线程直接操作 |
-| `QWebEngineCookieStore.cookieAdded` | Chromium IO 线程 | 槽函数仅做轻量字典写入，不做耗时或 UI 操作 |
-| `CloudProvider` / `SandboxRunner` | `QThreadPool` 工作线程 | 每个任务独立实例，`pyqtSignal` 回传结果 |
-| 拉题 / 提交 / 判题轮询 | 专用 `QThread` worker | 结果通过 `_FetchSignals` / `_SubmitSignals` 回主线程 |
+- `run_async(fn, on_done, on_error)`：一次性后台任务（判活、提交、调试、测试连接）；结果经 queued signal 回到 UI 线程。
+- `SyncWorker(QThread)`：三类模式 `auto`（未缓存题集才拉题面）/ `full`（重拉全部题面）/ `sets`（只刷题集列表）。
+- `TaskCoordinator`：`QThreadPool` 并发数 = `solver.ai_concurrency`；每个 `_SolveRunnable` 自带会话；`TaskQueue` 驱动队列条与工作台队列卡片。
+- 全局总线 `EventBus`：`status_changed`（顶栏状态胶囊）、`progress_changed`（进度实时刷新）、`problem_sets_loaded`、`session_changed`、`log_emitted`。
 
-QtWebEngine 必须在创建 `QApplication` 之前设置 `AA_ShareOpenGLContexts`，否则 `QtWebEngineWidgets` 导入失败；`main.py` 与 `tests/conftest.py` 均已处理。
+## 5. 进度实时同步
 
-## 关键设计决策
+```
+提交 / 同步 / 刷新状态
+        │
+        ▼
+SQLite problems.problem_status  ──▶  load_all_progress()  ──▶  工作台指标 / 题目集列表
+（来源：exam-problem-status）            │                    ──▶  题库页头与题目行
+                                      bus.progress_changed    ──▶  记录页统计
+```
 
-| 决策 | 理由 |
+进度不再由本地提交表推算：`sync_problems` 用整卷一次请求的 `exam-problem-status` 写入 `problems.problem_status`，`load_progress` 按状态计数。
+
+## 6. 数据存储（SQLite）
+
+| 表 | 说明 |
 |---|---|
-| PyQt6 锁 `6.11.x` | `PyQt6-Fluent-Widgets 1.11.3` 依赖 `PyQt6-Qt6<6.12.0` |
-| 自定义持久 `QWebEngineProfile("pta-login")` | `defaultProfile()` 是 off-the-record，Cookie 不持久 |
-| Cookie 按域保存 + WebEngine 库兜底 | `cookieAdded` 增量可能漏掉 HttpOnly 的 `PTASession` |
-| 双重判活（passport + 主域） | 主域业务接口需要完整 Cookie，仅 passport 判活会误判 |
-| PTA 直连 / AI 跟随系统代理 | `trust_env=False` 避免国内流量被代理带偏；海外模型可走系统代理 |
-| Win32 Job Object 沙箱 | Windows 无 Unix `resource` 模块，Job Object 可硬限内存并终止进程树 |
-| 样例注释清洗 | PTA 老题样例混入 `(repeat=2)` 等说明，需剔除后才能正确解析 |
-| 提交串行 + AI 并发 2~3 | 提速解题，同时降低 PTA 网关风控概率 |
+| `problem_sets` | 题集元信息：exam_id、status、permission、compilers、enable_custom_test、total_problems |
+| `problems` | 题目与状态：label、title、content、score、compiler、problem_status、samples、time/memory limit、starred |
+| `submissions` | 我的提交（官方历史 + 本地提交），`detail_json` 保存判题用例 |
+| `debug_runs` | 在线调试记录 |
+| `drafts` | 每题草稿代码与编译器（自动保存） |
+| `kv` | 迁移版本等键值 |
 
-## 存储设计
+`connect()` 幂等建表；版本号升级会自动重建结构变化的旧表。
 
-`%LOCALAPPDATA%/PTA AI Resolver/`：
+## 7. 界面架构
 
-| 文件 | 内容 | 敏感级别 |
-|---|---|---|
-| `resolver.db` | `problem_sets` / `problems` / `answers` / `submissions` / `event_logs` | 低 |
-| `secrets.bin` | DPAPI 加密的 `pta_cookie_records` 与 `api_key` | 高 |
-| `config.json` | 主题、API 预设、并发与限频、自动化模式 | 低 |
-| `app.log` | 滚动日志（最多 3 × 2MB） | 低 |
-| `web_profile/` | QtWebEngine 持久 Profile（含 Cookies SQLite） | 高 |
+- **设计令牌**（`theme/tokens.py`）：`Palette`（底色、表面、边线、文字三级、强调色三态、语义四色、代码色、选中色）亮暗两套；`SyntaxPalette`；`tone(kind)` 语义色对；`scrollbar_qss()`。
+- **组件**（`widgets/components.py`）：`Card` `PageScroll` `PageHeader` `StatusPill` `MetricTile` `ProgressBar` `FlatButton` `FilterChip` `EmptyState` `SegmentedControl` `MonoBlock` `ElideLabel` `ClickableRow` `Divider`；所有组件实现 `apply_theme()`，主题切换 `ThemeManager.apply(mode)` → `theme_signals.changed` → 各页面重刷。
+- **自绘原则**：窗口无系统标题栏；滚动区显式绘制调色板背景（不使用系统默认色）；动态列表重建前先 `hide() + setParent(None) + deleteLater()`。
+- **字体**：应用启动后 `load_ui_fonts()` 用 `QFontDatabase.addApplicationFont` 注册三个字重（Regular 400 / Medium 500 / Bold 700），`app.setFont(app_font(10))` 设为全局默认；所有样式表字体族取 `tokens.FONT_STACK`（`'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'Segoe UI', sans-serif`）。
+- **空态**：`EmptyState(title, hint, action_text, parent, icon=, tone=, compact=, action=)` 统一图标 + 标题 + 说明 + 动作按钮，支持 `set_message()/set_action()` 复用；工作台（未同步/无提交/队列空闲）、题库（无题目集/无匹配/未缓存题面）、记录（无历史/无统计/无日志）与判题面板全部使用。
+- **弹窗与提示**：`MessageBox.info/success/warning/error/confirm` 为唯一模态对话框；`toast()` 挂载在窗口级 `ToastHost` 上，自动随窗口尺寸调整。
+- **新手引导**：`MainWindow._startup()` 检查 `settings.onboarding_done`，首次启动先展示 `OnboardingDialog`（覆盖主窗口的半透明遮罩 + 居中卡片），结束后再走登录/同步流程；设置页与账号菜单可随时重新打开。
+- **默认尺寸**：`MainWindow._apply_default_geometry()` 调用 `default_window_size(屏幕可用宽高)`，在 1920×1080 及以上环境即 1920×1080，小屏自动夹取并居中。
+- **异常处理**：`main.py` 创建主窗口后安装全局异常钩子；未捕获异常经 `_ErrorBridge`（跨线程队列连接）进入 `MainWindow._on_unhandled_error`，去重后弹出 `MessageBox.error`（含可滚动 traceback 与「复制错误信息」），主窗口继续运行；启动阶段失败走 `show_fatal_error()` 并写入 `app.log`。
 
-均在 `%LOCALAPPDATA%`，不在项目目录内；`.gitignore` 已排除运行时产物。
+## 8. 已知取舍
 
-## 扩展点
-
-- **新增云端 Provider**：在 `infra/config.py:API_PRESETS` 增加预设，请求统一走 `/v1/chat/completions`。
-- **新增题型**：在 `core/pta/models.py:ProblemType` 与 `DETAIL_KEYS` 注册，并在 `SUPPORTED_TYPES` 与 `prompts.py` 补充求解策略。
-- **新增沙箱语言**：在 `core/sandbox/win_runner.py:SandboxRunner.run` 增加编译与执行分支。
+| 取舍 | 说明 |
+|---|---|
+| 在线调试代替本地沙箱 | 本地无需编译器（C/Go/Java 等 36 种语言全部可跑），结果与评测机一致；代价是每次验证多一次网络往返 |
+| `permission` 不作提交门禁 | 实测普通课程题集 `permission=47` 仍可正常提交，只有 `status == "END"` / `exam_ended` 视为只读 |
+| 平台历史记录无失败明细 | 官方提交历史只回状态与得分；带用例明细的只有本工具提交与在线调试结果 |
+| 不提供交卷入口 | `end_exam` 能力保留在后端，UI 不暴露，避免不可逆误操作 |

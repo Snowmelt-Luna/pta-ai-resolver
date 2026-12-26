@@ -20,6 +20,18 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
+      - name: Verify release tag matches app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tagVersion = "${{ github.ref_name }}".TrimStart("v")
+          $appVersion = python -c "import app; print(app.__version__)"
+          Write-Host "tag=$tagVersion app.__version__=$appVersion"
+          if ($tagVersion -ne $appVersion) {
+            Write-Error "Tag v$tagVersion does not match app/__init__.py __version__ ($appVersion)."
+            exit 1
+          }
+
       - name: Install dependencies
         shell: pwsh
         run: |
@@ -38,6 +50,7 @@ jobs:
             --name "PTA-AI-Resolver" `
             --icon "app/resources/app.ico" `
             --add-data "app/resources/app.png;app/resources" `
+            --add-data "app/resources/fonts;app/resources/fonts" `
             --collect-all PyQt6 `
             --collect-all qfluentwidgets `
             --hidden-import PyQt6.QtWebEngineWidgets `

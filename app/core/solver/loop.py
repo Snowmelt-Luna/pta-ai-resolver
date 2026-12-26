@@ -1,23 +1,27 @@
-"""Generate -> static audit -> sandbox verify -> feedback loop."""
+"""Generate -> PTA online debug -> feedback repair, for code and objective problems.
+
+Verification happens on PTA's own judge through ``PtaRunner.debug`` so that all
+36 compilers work without local toolchains and results match the real judge.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.pta.compilers import DEFAULT_COMPILER, normalize
 from app.core.pta.image_refs import extract_image_urls
-from app.core.pta.models import OBJECTIVE_TYPES, Problem, Sample
-from app.core.sandbox.ast_guard import SecurityViolationError, audit
-from app.core.sandbox.win_runner import SandboxRunner
-from app.core.solver.provider import CloudProvider, ProviderError, extract_json
+from app.core.pta.models import CODE_TYPES, OBJECTIVE_TYPES, Problem, Sample
+from app.core.pta.runner import DebugOutcome, PtaRunner
 from app.core.solver.prompts import (
     SYSTEM_OBJECTIVE,
-    format_feedback,
+    format_debug_feedback,
     objective_payload,
     objective_prompt,
     programming_prompt,
-    programming_system_prompt,
+    system_prompt_for,
 )
+from app.core.solver.provider import CloudProvider, ProviderError, extract_json
 from app.infra.logger import logger
 
 
@@ -25,50 +29,78 @@ from app.infra.logger import logger
 class SolveResult:
     problem_id: str
     ok: bool
-    status: str
+    status: str                      # AC / SAMPLE_FAILED / COMPILE_ERROR / PROVIDER_ERROR / GENERATED ...
     payload: dict[str, Any] = field(default_factory=dict)
     code: str = ""
+    compiler: str = DEFAULT_COMPILER
     attempts: int = 0
     detail: str = ""
     cases: list[dict[str, Any]] = field(default_factory=list)
+    compile_log: str = ""
 
 
-def _case_dicts(samples: list[Sample], results: list) -> list[dict[str, Any]]:
-    """Serialise sandbox results for display in the judge panel."""
+def _case_dicts(samples: list[Sample], outcomes: list[DebugOutcome]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for index, (sample, result) in enumerate(zip(samples, results), 1):
+    for index, outcome in enumerate(outcomes):
+        sample = samples[index] if index < len(samples) else None
         rows.append({
-            "name": f"样例 {index}",
-            "status": result.status,
-            "elapsed_ms": float(result.elapsed_ms),
-            "expected": sample.output,
-            "actual": result.stdout,
-            "stderr": result.stderr or result.detail,
+            "name": f"样例 {index + 1}",
+            "status": outcome.status,
+            "elapsed_ms": outcome.time_sec * 1000,
+            "expected": outcome.expected or (sample.output if sample else ""),
+            "actual": outcome.stdout,
+            "stderr": outcome.stderr or outcome.compile_log or outcome.detail,
         })
     return rows
 
 
 class SolverLoop:
-    def __init__(self, provider: CloudProvider, runner: SandboxRunner, max_fix_rounds: int = 3) -> None:
+    def __init__(
+        self,
+        provider: CloudProvider,
+        runner: PtaRunner,
+        max_fix_rounds: int = 3,
+    ) -> None:
         self.provider = provider
         self.runner = runner
         self.max_fix_rounds = max_fix_rounds
 
+    # ------------------------------------------------------------------ entry
     def solve(
         self,
+        exam_id: str,
         problem: Problem,
-        language: str = "PYTHON3",
-        custom_samples: list[Sample] | None = None,
+        compiler: str = DEFAULT_COMPILER,
+        extra_tests: list[tuple[str, str]] | None = None,
     ) -> SolveResult:
-        image_urls = extract_image_urls(problem.content)
+        compiler = normalize(compiler) or DEFAULT_COMPILER
+        if problem.compiler:
+            compiler = problem.compiler
+        images = extract_image_urls(problem.content)
         if problem.problem_type in OBJECTIVE_TYPES:
-            return self._solve_objective(problem, image_urls)
-        samples = list(problem.samples) + list(custom_samples or [])
-        return self._verify_loop(problem, [], "", image_urls, language.upper(), samples)
+            return self._solve_objective(problem, images)
+        return self._solve_code(exam_id, problem, compiler, images, extra_tests, "")
 
-    def _solve_objective(self, problem: Problem, image_urls: list[str]) -> SolveResult:
+    def repair(
+        self,
+        exam_id: str,
+        problem: Problem,
+        previous_code: str,
+        feedback: list[str],
+        compiler: str = DEFAULT_COMPILER,
+        extra_tests: list[tuple[str, str]] | None = None,
+    ) -> SolveResult:
+        """Repair existing code using judge feedback, then re-verify online."""
+        compiler = normalize(compiler) or DEFAULT_COMPILER
+        return self._solve_code(
+            exam_id, problem, compiler, extract_image_urls(problem.content),
+            extra_tests, previous_code, list(feedback),
+        )
+
+    # -------------------------------------------------------------- objective
+    def _solve_objective(self, problem: Problem, images: list[str]) -> SolveResult:
         try:
-            raw = self.provider.chat(SYSTEM_OBJECTIVE, objective_prompt(problem), image_urls)
+            raw = self.provider.chat(SYSTEM_OBJECTIVE, objective_prompt(problem), images)
             data = extract_json(raw)
         except ProviderError as exc:
             return SolveResult(problem.id, False, "PROVIDER_ERROR", detail=str(exc))
@@ -85,102 +117,126 @@ class SolverLoop:
                 flat.extend(str(x) for x in item)
             else:
                 flat.append(str(item))
-
         try:
             payload = objective_payload(problem.problem_type, flat)
         except (IndexError, ValueError) as exc:
             return SolveResult(problem.id, False, "BAD_FORMAT", detail=str(exc))
-
         return SolveResult(
             problem.id, True, "GENERATED", payload=payload, attempts=1,
             detail="客观题交卷前无法自查对错，结果仅供参考",
         )
 
-    def repair(
+    # ------------------------------------------------------------------- code
+    def _solve_code(
         self,
+        exam_id: str,
         problem: Problem,
-        previous_code: str,
-        feedback: list[str],
-        language: str = "PYTHON3",
-        custom_samples: list[Sample] | None = None,
-    ) -> SolveResult:
-        """Repair an existing solution using judge feedback and re-verify locally."""
-        samples = list(problem.samples) + list(custom_samples or [])
-        return self._verify_loop(
-            problem, list(feedback), previous_code,
-            extract_image_urls(problem.content), language.upper(), samples,
-        )
-
-    def _verify_loop(
-        self,
-        problem: Problem,
-        feedback: list[str],
+        compiler: str,
+        images: list[str],
+        extra_tests: list[tuple[str, str]] | None,
         previous_code: str = "",
-        image_urls: list[str] | None = None,
-        language: str = "PYTHON3",
-        samples: list[Sample] | None = None,
+        feedback: list[str] | None = None,
     ) -> SolveResult:
-        image_urls = image_urls or []
-        samples = list(samples) if samples is not None else list(problem.samples)
-        system_prompt = programming_system_prompt(language)
-        last_detail = ""
+        if problem.problem_type not in CODE_TYPES:
+            return SolveResult(problem.id, False, "UNSUPPORTED", detail="该题型暂不支持代码验证")
+
+        samples: list[Sample] = list(problem.samples)
+        for test_input, expected in (extra_tests or []):
+            samples.append(Sample(input=test_input, output=expected))
+
+        system = system_prompt_for(compiler)
+        feedback = list(feedback or [])
         last_code = ""
-        last_feedback: list[str] = []
         last_cases: list[dict[str, Any]] = []
+        last_detail = ""
+        last_log = ""
 
         for round_no in range(1, self.max_fix_rounds + 1):
-            prompt = programming_prompt(problem, feedback) + f"\n\n请使用 {language} 语言实现。"
+            prompt = programming_prompt(problem, feedback, compiler)
             if round_no == 1 and previous_code:
-                prompt = programming_prompt(
-                    problem, feedback + [f"上一版代码：\n{previous_code}"]
-                ) + f"\n\n请使用 {language} 语言实现。"
+                prompt += f"\n\n上一版代码（请在此基础上修复）：\n{previous_code}"
             try:
-                raw = self.provider.chat(system_prompt, prompt, image_urls)
+                raw = self.provider.chat(system, prompt, images)
                 data = extract_json(raw)
             except ProviderError as exc:
-                return SolveResult(problem.id, False, "PROVIDER_ERROR", attempts=round_no, detail=str(exc))
-
-            code = str(data.get("code") or "").strip()
-            lang = language
-            last_code = code
-            if not code:
-                feedback.append("上一轮未返回有效代码，请只输出含 code 字段的 JSON。")
-                continue
-
-            if lang == "PYTHON3":
-                try:
-                    audit(code)
-                except SecurityViolationError as exc:
-                    feedback.append(f"静态安全审查未通过：{exc}，请改用纯标准库算法实现。")
-                    last_detail = str(exc)
-                    continue
-
-            if not samples:
-                logger.info("题目 %s 无题面样例，仅完成静态审查", problem.id)
                 return SolveResult(
-                    problem.id, True, "UNVERIFIED", code=code, attempts=round_no,
-                    payload={"program": code, "compiler": lang},
-                    detail="无题面样例，未做本地验证",
+                    problem.id, False, "PROVIDER_ERROR", compiler=compiler,
+                    attempts=round_no, detail=str(exc),
                 )
 
-            results = self.runner.run_samples(code, samples, lang)
-            last_cases = _case_dicts(samples, results)
-            failed = [r for r in results if r.status != "AC"]
-            if not failed:
+            code = str(data.get("code") or "").strip()
+            if not code:
+                feedback = ["上一轮未返回有效代码，请只输出含 code 字段的 JSON。"]
+                continue
+            last_code = code
+
+            if not samples:
                 return SolveResult(
-                    problem.id, True, "AC", code=code, attempts=round_no,
-                    payload={"program": code, "compiler": lang},
-                    detail=f"全部 {len(results)} 个样例通过",
+                    problem.id, True, "UNVERIFIED", code=code, compiler=compiler,
+                    payload={"program": code, "compiler": compiler}, attempts=round_no,
+                    detail="题面无样例，未做在线验证",
+                )
+
+            outcomes = self.runner.debug_samples(exam_id, problem, code, compiler, extra_tests)
+            last_cases = _case_dicts(samples, outcomes)
+            failed = [o for o in outcomes if not o.ok]
+
+            if not failed and len(outcomes) == len(samples):
+                return SolveResult(
+                    problem.id, True, "AC", code=code, compiler=compiler,
+                    payload={"program": code, "compiler": compiler}, attempts=round_no,
+                    detail=f"全部 {len(outcomes)} 个样例在 PTA 在线调试通过",
                     cases=last_cases,
                 )
 
-            last_detail = f"第 {round_no} 轮：{len(failed)}/{len(results)} 个样例失败"
-            last_feedback = format_feedback(samples, results)
-            feedback = last_feedback
+            if outcomes and outcomes[0].status == "COMPILE_ERROR":
+                last_log = outcomes[0].compile_log
+                last_detail = f"第 {round_no} 轮：编译失败"
+                feedback = [f"编译失败：\n{last_log[:800]}"]
+            else:
+                last_detail = f"第 {round_no} 轮：{len(failed)}/{len(outcomes)} 个样例未通过"
+                feedback = format_debug_feedback(outcomes, samples)
             logger.info("题目 %s %s", problem.id, last_detail)
 
-        hint = f"{last_detail}；{last_feedback[0][:180]}" if last_feedback else last_detail
         return SolveResult(
-            problem.id, False, "SAMPLE_FAILED", code=last_code,
-            attempts=self.max_fix_rounds, detail=hint, cases=last_cases,
+            problem.id, False, "SAMPLE_FAILED" if not last_log else "COMPILE_ERROR",
+            code=last_code, compiler=compiler, attempts=self.max_fix_rounds,
+            detail=f"{last_detail}；{feedback[0][:200]}" if feedback else last_detail,
+            cases=last_cases, compile_log=last_log,
+        )
+
+    # ------------------------------------------------------------- manual code
+    def verify_code(
+        self,
+        exam_id: str,
+        problem: Problem,
+        code: str,
+        compiler: str = DEFAULT_COMPILER,
+        extra_tests: list[tuple[str, str]] | None = None,
+    ) -> SolveResult:
+        """Run the user's own code through PTA online debug without generating anything."""
+        compiler = normalize(compiler) or DEFAULT_COMPILER
+        samples: list[Sample] = list(problem.samples)
+        for test_input, expected in (extra_tests or []):
+            samples.append(Sample(input=test_input, output=expected))
+        if not samples:
+            return SolveResult(
+                problem.id, True, "UNVERIFIED", code=code, compiler=compiler,
+                payload={"program": code, "compiler": compiler}, detail="题面无样例，未做在线验证",
+            )
+        outcomes = self.runner.debug_samples(exam_id, problem, code, compiler, extra_tests)
+        cases = _case_dicts(samples, outcomes)
+        failed = [o for o in outcomes if not o.ok]
+        if not failed and len(outcomes) == len(samples):
+            return SolveResult(
+                problem.id, True, "AC", code=code, compiler=compiler,
+                payload={"program": code, "compiler": compiler},
+                detail=f"全部 {len(outcomes)} 个样例在 PTA 在线调试通过", cases=cases,
+            )
+        first = failed[0] if failed else outcomes[0]
+        return SolveResult(
+            problem.id, False, first.status, code=code, compiler=compiler,
+            payload={"program": code, "compiler": compiler},
+            detail=first.detail or first.compile_log[:200] or "在线调试未通过",
+            cases=cases, compile_log=first.compile_log,
         )

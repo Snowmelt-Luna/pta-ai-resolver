@@ -1,109 +1,106 @@
-# 开发与发布指南
+# 开发指南
 
-## 环境
+## 1. 环境
 
-- Windows 10/11
-- Python 3.11–3.13
-- 依赖锁定：`PyQt6>=6.11,<6.12`、`PyQt6-WebEngine>=6.11,<6.12`、`PyQt6-Fluent-Widgets[full]>=1.11.3,<2`
+- Windows 10/11，Python 3.11+
+- `pip install -r requirements.txt`（PyQt6 6.11.x、PyQt6-WebEngine、PyQt6-Fluent-Widgets、httpx、pydantic、pywin32）
+- 运行：`python main.py`；测试：`python -m pytest -q`
 
-> 版本锁定原因：QFluentWidgets 1.11.3 要求 `PyQt6-Qt6<6.12.0`；QtWebEngine 需在 `QApplication` 创建前设置 `AA_ShareOpenGLContexts`。
+海外模型端点需要系统代理（`CloudProvider` 用 `trust_env=True`）；PTA 请求 `trust_env=False` 强制直连，两者互不干扰。
+
+## 2. 目录结构
+
+```
+app/
+├── ui/
+│   ├── main_window.py      # 无边框外壳 + 顶部横栏 + 页面装配 + 登录/同步/引导/异常弹窗编排
+│   ├── window_geometry.py  # 默认 1920×1080 窗口尺寸（按屏幕可用区夹取并居中）
+│   ├── interface/          # workbench.py · solver.py · records.py · settings.py
+│   ├── widgets/            # components · code_editor · statement_view · judge_panel · login_dialog · flow_layout
+│   │                       # glyphs（矢量图标）· toast · message_box · onboarding
+│   └── theme/              # tokens（设计令牌）· fonts（HarmonyOS Sans 加载）· theme_manager · native（DWM）
+├── core/
+│   ├── pta/                # client · models · compilers · runner · sync · session · login · cookie_import · image_refs/cache
+│   ├── solver/             # provider · prompts · loop
+│   ├── coordinator.py      # TaskCoordinator（QThreadPool）
+│   ├── task_queue.py       # 批量队列状态
+│   ├── tasks.py            # run_async
+│   ├── sync_worker.py      # SyncWorker(QThread)
+│   └── events.py           # EventBus
+├── resources/fonts/        # HarmonyOS_Sans_SC_{Regular,Medium,Bold}.ttf（子集）+ 许可说明
+└── infra/                  # config · db · secure_store · logger · errors（全局异常钩子）
+tests/                      # conftest · test_core · test_protocol · test_runner_sync · test_solver_loop · test_m5_vision · test_ui_polish
+docs/                       # 文档 + mockups/ 效果图（ui-preview.html 与 png）
+tools/                      # build_icons.py
+```
+
+## 3. 测试
 
 ```powershell
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-python main.py
+python -m pytest -q            # 52 项，覆盖协议解析、在线调试/提交、解题循环、同步、配置、DPAPI 与 UI 外壳
 ```
 
-## 目录结构
+- `tests/conftest.py` 用 autouse fixture 把 `data_dir / db_path` 重定向到临时目录，**单测不会读写真实数据库与配置**。
+- `tests/test_runner_sync.py` / `test_protocol.py` 用 `httpx.MockTransport` 构造官方响应，不依赖网络。
+- 不要写死真实题目集/账号；需要手工联调时写临时脚本放 `%TEMP%`，验证完删除。
+- `tests/test_ui_polish.py` 以 `QT_QPA_PLATFORM=offscreen` 覆盖：默认 1920×1080 尺寸计算、字体加载、`EmptyState`、`MessageBox`、Toast 自动清理、新手引导翻页、异常钩子转发。
 
-```
-pta-ai-resolver/
-├── main.py                     # 入口：高 DPI、图标、全局异常钩子
-├── app/
-│   ├── ui/                     # FluentWindow、功能页、登录弹窗、主题
-│   ├── core/                   # PTA 协议、AI 解题、沙箱、任务编排、回灌闭环
-│   ├── infra/                  # SQLite、DPAPI、配置、日志
-│   └── resources/              # app.png / app.ico
-├── docs/
-│   ├── assets/                 # logo.svg / banner.svg
-│   └── *.md                    # 架构、协议、用户、开发文档
-├── tools/build_icons.py        # 从 SVG 重建 PNG 与 ICO
-├── tests/                      # pytest 测试套件
-└── .github/workflows/release.yml
-```
+## 4. UI 开发约定（踩过的坑）
 
-## 测试
+1. **主题**：颜色只从 `app.ui.theme.tokens.palette()` 取；自定义控件实现 `apply_theme()`；页面构造完成、主题切换后由 `ThemeManager.apply()` → `theme_signals.changed` 触发重刷。
+2. **列表重建**：先 `widget.hide(); widget.setParent(None); widget.deleteLater()`（`components.clear_layout`），并显式 `show()` 新控件；只 `takeAt` 会残留旧控件造成重叠。
+3. **滚动区背景**：`PageScroll(surface=True/False)` 显式给 viewport 设置调色板颜色，避免 AUTO 主题下出现系统浅底叠深色卡片。
+4. **ElideLabel**：水平 `QSizePolicy` 用 `Preferred` 而不是 `Ignored`——`Ignored + setFixedWidth` 在 `QHBoxLayout` 里会出现后续控件与固定宽度标签重叠的错位。
+5. **后续添加在隐藏页里的动态行**：页面重新显示后再渲染（例如记录页统计在 `show_page("stats")` 时延迟 `reload`），否则行内布局按不可见时的宽度计算。
+6. **QPalette 在 QtGui**，不在 QtWidgets；`QRunnable` 子类必须实现 `run()`。
+7. **无边框窗口**：`FramelessWindowHint`；`windowHandle().startSystemMove/startSystemResize` 负责拖动与缩放；8 个 5px 拖拽柄由 `MainWindow._layout_grips()` 在 `resizeEvent` 里定位，最大化时隐藏；`theme/native.py` 负责 Win11 圆角与深色边框（老系统自动忽略）。
+8. **代码编辑器**：占位文字由 `paintEvent` 自绘（跟随主题 `text_tertiary`）；当前行高亮用不透明 `palette.current_line`。
+9. **判题视图模型**：后端结果先转 `JudgeView`（`view_from_judge / view_from_solve / view_from_debug`），面板只负责渲染；失败用例优先于通过用例显示。
+10. **字体的唯一入口**：`theme/fonts.py:load_ui_fonts()` 在 `QApplication` 创建后调用一次；`tokens.FONT_UI / FONT_STACK` 与 `style_label()` 只引用令牌，不在业务代码里写字体名。打包时必须带上 `app/resources/fonts`。
+11. **换行 QLabel 的坑**：`wordWrap=True` 的标签如果同时设置 `addWidget(..., alignment)` 或 `setMaximumWidth`，布局会按单行 `sizeHint` 给高度，换行文字被压成细条。`EmptyState` 的说明文字因此按“普通全宽布局项 + 标签自身 `AlignCenter`”放置；新组件请沿用。
+12. **弹窗与提示**：原生 `QMessageBox` / qfluentwidgets `InfoBar` 已全面替换为 `widgets/message_box.py:MessageBox` 与 `widgets/toast.py:toast`；确认类操作统一 `MessageBox.confirm(...)`，破坏性操作传 `danger=True`。
+13. **图标**：`widgets/glyphs.py:paint_glyph` 在 24×24 坐标系绘制线性图标，`GlyphIcon` / `IconBadge` 直接跟随主题色；新增图标只需加一个分支。内置字体不含 `✓` `✗`，界面文本使用 `√` `×` `●` `○` 等已覆盖字形。
+14. **全局异常**：`main.py` 在窗口创建后 `install_exception_hooks(window._on_unhandled_error)`；`sys.excepthook` 与 `threading.excepthook` 都经 Qt 信号回到 UI 线程，去重后弹出 `MessageBox.error`；后台回调异常走 `errors.report_exception(exc, context)`。
+
+## 5. 效果图
+
+`docs/mockups/ui-preview.html` 是纯静态可交互原型（顶部页签切换四页、右上角按钮切亮暗；可用 `#page=solver&tab=stats&theme=dark` 直接打开指定状态）。`docs/mockups/*.png` 是与之对应的静态截图。
+
+## 6. 图标重建
+
+`docs/assets/logo.svg` 为源文件，修改后执行：
 
 ```powershell
-python -m pytest -q
+python tools/build_icons.py    # 生成 app/resources/app.png (512²) 与 app.ico（7 个尺寸）
 ```
 
-测试覆盖：配置与 API 预设、主题管理、DPAPI 加解密、SQLite schema、主窗口创建、真实协议字段解析、会话判活、AST 安全审查、Windows 沙箱 AC/WA/RE/TLE/SECURITY、提交 payload 与交卷门禁、判题回灌闭环。
+`main.py` 设置窗口图标；`main_window` 未设置独立图标（沿用应用图标）。
 
-## 图标资产
-
-品牌源图为 `docs/assets/logo.svg`，海报为 `docs/assets/banner.svg`。修改品牌图形后执行：
+## 7. 打包与发布
 
 ```powershell
-pip install pillow
-python tools/build_icons.py
-```
-
-会重新生成：
-
-- `app/resources/app.png`（512×512，窗口标题栏）
-- `app/resources/app.ico`（16/24/32/48/64/128/256，exe 文件图标）
-
-`main.py:resource_path()` 兼容源码运行与 PyInstaller 打包后的资源定位。
-
-## 本地打包
-
-```powershell
-pip install pyinstaller
 pyinstaller --noconfirm --clean --windowed --onefile --name "PTA-AI-Resolver" `
   --icon "app/resources/app.ico" --add-data "app/resources/app.png;app/resources" `
+  --add-data "app/resources/fonts;app/resources/fonts" `
   --collect-all PyQt6 --collect-all qfluentwidgets `
   --hidden-import PyQt6.QtWebEngineWidgets --hidden-import PyQt6.QtWebEngineCore main.py
 ```
 
-产物位于 `dist/PTA-AI-Resolver.exe`。因内置 QtWebEngine，体积较大（约 150MB+）。
+推送 `v*` 标签触发 `.github/workflows/release.yml`：校验 tag 与版本号 → 安装依赖 → `pytest` → PyInstaller 构建 → 压缩 → GitHub Release。
 
-## GitHub Actions 自动 Release
+发布新版本时**只需改一处**：`app/__init__.py` 的 `__version__`（顶部品牌版本、新手引导卡片、`pyproject.toml` 动态版本都读取它）。随后 `git tag vX.Y.Z && git push origin vX.Y.Z`；若 tag 与 `__version__` 不一致，CI 会在第一步失败并提示。
 
-`.github/workflows/release.yml` 在推送 `v*` 标签时触发：
+## 8. 扩展点
 
-1. `windows-latest` + Python 3.11，缓存 pip 依赖
-2. 运行 `pytest -q`
-3. PyInstaller 打包 exe（带图标与资源）
-4. 将 exe + LICENSE + README 打包为 zip
-5. 通过 `softprops/action-gh-release` 发布 Release
-
-```powershell
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-> 若推送 workflow 文件被拒，执行 `gh auth refresh --scopes workflow` 补充权限。
-
-## 扩展指南
-
-### 新增云端模型预设
-
-在 `app/infra/config.py:API_PRESETS` 增加条目，并在设置页Combo自动读取；请求统一走 `/v1/chat/completions`。
-
-### 新增题型
-
-1. `app/core/pta/models.py`：在 `ProblemType` 与 `DETAIL_KEYS` 注册；按需加入 `SUPPORTED_TYPES` / `OBJECTIVE_TYPES`。
-2. `app/core/solver/prompts.py`：补充答案格式约束与 payload 构造。
-3. `tests/`：补充 payload 与解析测试。
-
-### 新增沙箱语言
-
-在 `app/core/sandbox/win_runner.py:SandboxRunner.run` 增加编译与执行分支，并复用同一 Job Object 限制逻辑。
-
-## 编码约定
-
-- UTF-8 源码；Python 类型注解；行宽 110（`ruff` 配置）。
-- 仅主线程操作 QWidget；耗时任务放 `QThreadPool` / `QThread`，以 `pyqtSignal` 回传。
-- 不把凭据写入源码、日志或 Git；运行时状态一律放在 `%LOCALAPPDATA%`。
+| 目标 | 位置 |
+|---|---|
+| 支持新编译器 / 改语言显示名 | `core/pta/compilers.py` |
+| 调整提示词 / 修复反馈格式 | `core/solver/prompts.py` |
+| 改验证策略（并行调试、更多测试点） | `core/solver/loop.py`、`core/pta/runner.py` |
+| 新增题目集筛选维度 | `core/pta/sync.py:filter_problems` + 左栏 chips |
+| 新增页面 | `app/ui/interface/` 新建页面 → `main_window.py` 的 `_NAV_ITEMS` / `_pages` 注册 |
+| 改配色 / 字号 / 圆角 | `app/ui/theme/tokens.py` |
+| 更换 / 增删字体字重 | `app/resources/fonts/` + `app/ui/theme/fonts.py` |
+| 调整默认窗口尺寸 | `app/ui/window_geometry.py` |
+| 新手引导步骤 / 文案 | `app/ui/widgets/onboarding.py:STEPS` |
+| 图标样式 | `app/ui/widgets/glyphs.py` |

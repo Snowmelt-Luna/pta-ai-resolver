@@ -43,31 +43,31 @@
 
 ## 🏗 系统架构
 
-PyQt6 前后端一体、四层解耦；所有网络与 AI 任务在线程池运行，通过 `pyqtSignal` 回传主线程更新 Fluent 界面。
+PyQt6 前后端一体、四层解耦；所有网络与 AI 任务在线程池运行，通过 `pyqtSignal` 回传主线程刷新自绘界面。
 
 ```mermaid
 flowchart LR
     subgraph UI["表现层 · Windows 11 Fluent"]
-        MW["FluentWindow<br/>总览 / 题库 / 解题台 / 记录 / 设置"]
+        MW["无边框 QMainWindow + 顶部横栏<br/>工作台 / 题库 / 记录 / 设置"]
         LOGIN["独立登录弹窗<br/>QWebEngineView"]
-        THEME["ThemeManager<br/>亮 / 暗 / 跟随系统"]
+        THEME["ThemeManager + tokens<br/>亮 / 暗 / 跟随系统 · 自绘令牌"]
     end
 
     subgraph APP["应用编排层"]
         BUS["EventBus 信号总线"]
         COORD["TaskCoordinator<br/>AI 并发 2~3 · 任务队列"]
-        FEED["FeedbackLoop<br/>判题回灌 · 手工代码"]
+        SYNC["SyncWorker<br/>题集 / 状态 / 提交历史"]
     end
 
     subgraph CORE["领域层"]
-        PTA["PtaClient / SessionKeeper<br/>题面解析 · 选项补齐 · 样例清洗"]
-        SUB["Submitter<br/>客观题整卷 upsert · 编程题逐题"]
-        LLM["CloudProvider<br/>OpenAI 兼容 / 厂商预设"]
-        SBX["AST Guard + Win32 Sandbox<br/>Job Object 内存与超时限制"]
+        PTA["PtaClient / SessionKeeper<br/>题面解析 · 样例清洗 · 状态同步"]
+        SUB["PtaRunner<br/>在线调试 · 正式提交 · 判题轮询"]
+        LLM["CloudProvider<br/>OpenAI 兼容 / 厂商预设 / 视觉"]
+        SBX["编译器表<br/>36 语言取自题目集配置"]
     end
 
     subgraph INFRA["基础设施层"]
-        DB[("SQLite<br/>题目 · 答案 · 提交 · 日志")]
+        DB[("SQLite<br/>题集 · 题目 · 状态 · 提交 · 草稿")]
         DPAPI["DPAPI 加密存储<br/>Cookie · API Key"]
         LOG["RotatingFileHandler"]
     end
@@ -77,8 +77,8 @@ flowchart LR
     COORD --> LLM
     COORD --> SBX
     COORD --> SUB
-    FEED --> SUB
-    FEED --> LLM
+    MW --> SYNC --> PTA
+    SUB --> PTA
     PTA --> DB
     SUB --> DB
     PTA --> DPAPI
@@ -97,7 +97,7 @@ sequenceDiagram
     participant W as 内置浏览器
     participant P as PTA 协议层
     participant A as 云端 AI
-    participant S as 本地沙箱
+    participant S as PTA 在线调试
     participant J as PTA 判题
 
     U->>W: 打开官方登录页并登录
@@ -111,9 +111,9 @@ sequenceDiagram
     loop 最多 N 轮修复
         U->>A: 生成候选代码 / 答案
         A-->>S: JSON 代码
-        S->>S: AST 审查 → Job Object 样例验证
+        S->>S: customTestData 在评测机跑样例（不计分）
         alt 样例未全过
-            S-->>A: 注入 WA / RE / TLE 反馈
+            S-->>A: 注入输入 / 期望 / 实际差异
         else 样例全过
             S-->>U: 允许提交
         end
@@ -137,14 +137,13 @@ stateDiagram-v2
     [*] --> Unauthenticated
     Unauthenticated --> Ready: 官方登录 + 双重判活
     Ready --> Solving: 单题 / 批量解题
-    Solving --> LocalVerified: AST + 全部样例 AC
-    Solving --> Solving: 失败反馈定向修复
-    LocalVerified --> Submitted: 串行节流提交
+    Solving --> LocalVerified: PTA 在线调试全部样例 AC
+    Solving --> Solving: 失败样例反馈定向修复
+    LocalVerified --> Submitted: 提交（带节流）
     Submitted --> Accepted: 判题 ACCEPTED
     Submitted --> Repairing: 判题 WA / RE / TLE
-    Repairing --> Submitted: 回灌修复后重提
-    Accepted --> HandIn: 用户确认交卷
-    HandIn --> [*]
+    Repairing --> Submitted: 修改后重提
+    Accepted --> [*]
 ```
 
 ---
@@ -196,11 +195,11 @@ pip install -r requirements.txt
 python main.py
 ```
 
-1. 独立登录窗自动打开 `https://pintia.cn/auth/login`，完成官方登录后弹窗自动关闭。
-2. 「试卷与题库」刷新题目集，选择题目集拉取题面与样例。
-3. 「设置」选择服务商预设或自定义 OpenAI 兼容端点，填入 API Key（DPAPI 加密保存）。
-4. 「解题台」单题或批量解题；右侧代码可直接编辑后提交，也可用「判题回灌修复」处理 WA。
-5. 「提交记录」查看判题状态、统计与 JSON 导出。
+1. 独立无边框登录窗加载 `https://pintia.cn/auth/login`，完成官方登录后自动关闭并进入主界面。
+2. 启动即静默同步题目集、真实做题状态与提交历史；顶部横栏右侧随时可点同步状态查看进度。
+3. 「设置」选择服务商预设或自定义 OpenAI 兼容端点，填入 API Key（DPAPI 加密保存），可一键「测试连接」。
+4. 「工作台」看总体进度与「继续做题」；「题库」三栏作业：左侧筛选/多选/收藏，中间题面，右侧选语言（题集开放的 36 种编译器）→「解题」→「在线调试」→「提交到 PTA」。
+5. 「记录」查看判题历史（含用例详情）、统计看板与运行日志。
 
 ### 打包为 Windows exe
 
@@ -208,6 +207,7 @@ python main.py
 pip install pyinstaller
 pyinstaller --noconfirm --clean --windowed --onefile --name "PTA-AI-Resolver" `
   --icon "app/resources/app.ico" --add-data "app/resources/app.png;app/resources" `
+  --add-data "app/resources/fonts;app/resources/fonts" `
   --collect-all PyQt6 --collect-all qfluentwidgets `
   --hidden-import PyQt6.QtWebEngineWidgets --hidden-import PyQt6.QtWebEngineCore main.py
 ```
@@ -218,13 +218,23 @@ pyinstaller --noconfirm --clean --windowed --onefile --name "PTA-AI-Resolver" `
 
 ## 🎨 界面与交互
 
+无边框窗口 + 顶部横栏（品牌 / 四个页签 / 同步状态 / 账号 / 明暗切换 / 窗口控制），页面内全部自绘（设计令牌 `app/ui/theme/tokens.py`）。
+
+- **默认窗口尺寸 1920×1080**（自动适配当前屏幕可用区域并居中，最小 1100×690）。
+- **内置 HarmonyOS Sans SC**（Regular / Medium / Bold 三字重，GB2312 + 符号子集，约 5.3 MB），启动时注册；缺失时自动回退到 Microsoft YaHei UI。
+- **新手引导**：首次启动展示四步引导（欢迎 / 登录 PTA / 配置模型 / 解题与提交），完成后写入配置；可在「设置 → 外观与引导」或账号菜单重新观看。
+- **统一反馈体系**：自绘 `MessageBox`（信息 / 成功 / 警告 / 错误 / 确认，支持可复制的异常详情）与顶部居中 Toast，替代系统原生弹窗与默认 InfoBar。
+- **完善空态**：工作台、题库、记录、判题面板的空白场景均提供矢量图标 + 说明文字 + 下一步动作按钮（如「立即同步题库」「清空筛选」）。
+- **异常优雅处理**：全局捕获主线程与工作线程未处理异常 → 记录日志 → 弹出可复制详情的错误对话框，应用继续运行不崩溃。
+
 | 页面 | 能力 |
 |---|---|
-| **总览** | 本地缓存、答案、提交统计实时概览 |
-| **试卷与题库** | 题目集异步拉取、题面与样例预览、SQLite 缓存 |
-| **解题台** | 单题/批量解题、可编辑代码区、提交已解题、手工代码提交、判题回灌修复、交卷门禁 |
-| **提交记录** | 最近 200 条提交状态与得分、JSON 一键导出 |
-| **设置** | 主题切换、OpenAI 兼容预设、API Key 加密存储、自动化模式、并发与限频、退出登录 |
+| **工作台** | 已通过 / 已尝试 / 待修正 / 今日提交四指标；继续学习（当前题目集 + 下一题一键进入）；全部题目集完成度；最近提交；批量运行队列 |
+| **题库** | 三栏工作区：① 题目列表（筛选胶囊 / 搜索 / 多选批量 / 收藏）② 题面（Markdown + 图片本地缓存）③ 代码编辑器（行号 / 高亮 / 草稿自动保存）+ 判题面板（状态、得分、用例表、失败差异、编译日志）；底部队列条 |
+| **记录** | 判题历史（点击看用例详情）/ 统计（4 指标 + 题目集完成度 + 近 7 天提交柱状图）/ 运行日志 |
+| **设置** | 模型与连接（预设 / Base URL / 模型 / API Key + 测试连接）、解题（默认语言 36 项 / 并发 / 轮次 / 调试超时 / 提交间隔）、外观（即时预览）、账号（登录状态 / 退出登录），吸底保存条 |
+
+> 界面效果图与可交互原型：`docs/mockups/ui-preview.html`（顶部页签可切换四页、主题按钮可切换亮暗），静态截图见 `docs/mockups/*.png`。
 
 **品牌与图标资产**
 
@@ -234,6 +244,7 @@ pyinstaller --noconfirm --clean --windowed --onefile --name "PTA-AI-Resolver" `
 | 海报横幅（SVG） | `docs/assets/banner.svg` | README 顶部视觉海报 |
 | 应用图标（PNG 512²） | `app/resources/app.png` | 窗口标题栏与资源 |
 | Windows 图标（ICO 多尺寸） | `app/resources/app.ico` | exe 文件图标（16–256px） |
+| 界面字体（TTF ×3） | `app/resources/fonts/` | HarmonyOS Sans SC Regular / Medium / Bold 与许可说明 |
 
 运行 `python tools/build_icons.py` 可从 `logo.svg` 一键重建 PNG 与 ICO。
 
