@@ -20,7 +20,8 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import datetime, timezone
+import time
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -36,6 +37,7 @@ from app.core.pta.models import (
     Sample,
     Submission,
 )
+from app.core.pta.rate_limit import global_limiter, retry_delay
 from app.core.pta.session import SessionKeeper
 from app.infra.logger import logger
 
@@ -149,9 +151,9 @@ def extract_problem_config(config: dict[str, Any]) -> dict[str, int]:
             node = item
             break
     return {
-        "time_limit_ms": int(node.get("timeLimit") or 0),
-        "memory_limit_kb": int(node.get("memoryLimit") or 0),
-        "code_size_limit_kb": int(node.get("codeSizeLimit") or 0),
+        "time_limit_ms": _as_int(node.get("timeLimit")),
+        "memory_limit_kb": _as_int(node.get("memoryLimit")),
+        "code_size_limit_kb": _as_int(node.get("codeSizeLimit")),
     }
 
 
@@ -169,8 +171,8 @@ def parse_judge_detail(payload: Any, submission_id: str = "") -> JudgeResult:
         status=str(sub.get("status") or ""),
         score=sub.get("score"),
         compiler=str(sub.get("compiler") or ""),
-        time_sec=float(sub.get("time") or 0.0),
-        memory_bytes=int(sub.get("memory") or 0),
+        time_sec=_as_float(sub.get("time")),
+        memory_bytes=_as_int(sub.get("memory")),
         submitted_at=str(sub.get("submitAt") or ""),
         judged_at=str(sub.get("judgeAt") or ""),
         raw=data,
@@ -198,11 +200,11 @@ def parse_judge_detail(payload: Any, submission_id: str = "") -> JudgeResult:
             result.cases.append(JudgeCase(
                 name=str(cid),
                 result=str(case.get("result") or ""),
-                score=float(case.get("testcaseScore") or 0),
-                time_sec=float(case.get("time") or 0.0),
-                memory_bytes=int(case.get("memory") or 0),
-                exit_code=int(case.get("exitcode") or 0),
-                signal=int(case.get("termsig") or 0),
+                score=_as_float(case.get("testcaseScore")),
+                time_sec=_as_float(case.get("time")),
+                memory_bytes=_as_int(case.get("memory")),
+                exit_code=_as_int(case.get("exitcode")),
+                signal=_as_int(case.get("termsig")),
                 stdout=str(case.get("stdout") or ""),
                 stderr=str(case.get("stderr") or ""),
                 error=str(case.get("error") or ""),
@@ -214,6 +216,25 @@ def parse_judge_detail(payload: Any, submission_id: str = "") -> JudgeResult:
     return result
 
 
+def _as_float(value: Any, default: float = 0.0) -> float:
+    if value is None or value == "":
+        return default
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return default
+    return result if result == result and abs(result) != float("inf") else default
+
+
+def _as_int(value: Any, default: int = 0) -> int:
+    if value is None or value == "":
+        return default
+    try:
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def _local_time(value: str) -> str:
     """PTA returns UTC ISO strings; store local 'YYYY-MM-DD HH:MM:SS'."""
     text = (value or "").strip()
@@ -222,7 +243,7 @@ def _local_time(value: str) -> str:
     try:
         stamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
         if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=timezone.utc)
+            stamp = stamp.replace(tzinfo=UTC)
         return stamp.astimezone().strftime("%Y-%m-%d %H:%M:%S")
     except ValueError:
         return text[:19].replace("T", " ")
@@ -244,12 +265,9 @@ class PtaClient:
         self._last_request = 0.0
 
     def _pace(self) -> None:
-        import time
-
-        wait = self.min_interval - (time.monotonic() - self._last_request)
-        if wait > 0:
-            time.sleep(wait)
-        self._last_request = time.monotonic()
+        # min_interval == 0 is used by tests to bypass pacing.
+        if self.min_interval > 0:
+            global_limiter().wait()
 
     # ------------------------------------------------------------ transport
     def _request(self, method: str, path: str, **kwargs: Any) -> Any:
@@ -257,28 +275,33 @@ class PtaClient:
 
         PTA answers unknown/unauthorised paths with HTTP 406 and an empty body,
         permission failures with HTTP 403 + ``PERMISSION_DENIED``, and rate
-        limits with HTTP 429.
+        limits with HTTP 429.  Only idempotent GET requests are retried; a POST
+        submission is never replayed to avoid duplicate judge records.
         """
-        import time
-
         resp: httpx.Response | None = None
+        retryable = method.upper() == "GET"
         for attempt in range(self.max_retries + 1):
             self._pace()
             try:
                 resp = self.session.client.request(method, path, **kwargs)
             except httpx.HTTPError as exc:
-                if attempt < self.max_retries:
-                    time.sleep(0.8 * (attempt + 1))
+                if retryable and attempt < self.max_retries:
+                    time.sleep(retry_delay(attempt, base=0.8))
                     continue
                 raise PtaError(f"网络错误：{exc}") from exc
-            if resp.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
-                time.sleep(1.2 * (attempt + 1))
+            if resp.status_code == 429:
+                retry_after = resp.headers.get("Retry-After")
+                cooldown = global_limiter().penalize(retry_after, base=1.5 * (attempt + 1))
+                if retryable and attempt < self.max_retries:
+                    time.sleep(retry_delay(attempt, retry_after, base=cooldown))
+                    continue
+                raise PtaError("请求过于频繁（429），请稍后再试", 429, "RATE_LIMITED")
+            if resp.status_code in (500, 502, 503, 504) and retryable and attempt < self.max_retries:
+                time.sleep(retry_delay(attempt, base=0.8))
                 continue
             break
         assert resp is not None
 
-        if resp.status_code == 429:
-            raise PtaError("请求过于频繁（429），请稍后再试", 429, "RATE_LIMITED")
         if resp.status_code == 406:
             raise PtaError("PTA 接口返回 406（未登录或接口不可用）", 406, "NOT_AVAILABLE")
         if resp.status_code == 401:
@@ -332,7 +355,7 @@ class PtaClient:
         """My problem sets; ``filter`` is mandatory (``{}`` for all)."""
         flt = "{}"
         if only_active:
-            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
             flt = json.dumps({"endAtAfter": now}, separators=(",", ":"))
         data = self._get(
             "/api/problem-sets",
@@ -564,8 +587,8 @@ class PtaClient:
             status=str(raw.get("status") or ""),
             score=raw.get("score"),
             compiler=str(raw.get("compiler") or ""),
-            time_sec=float(raw.get("time") or 0.0),
-            memory_bytes=int(raw.get("memory") or 0),
+            time_sec=_as_float(raw.get("time")),
+            memory_bytes=_as_int(raw.get("memory")),
             submitted_at=_local_time(str(raw.get("submitAt") or "")),
             judged_at=_local_time(str(raw.get("judgeAt") or "")),
             is_preview=bool(raw.get("previewSubmission")),

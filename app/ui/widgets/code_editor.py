@@ -11,7 +11,6 @@ from PyQt6.QtGui import (
     QPalette,
     QSyntaxHighlighter,
     QTextCharFormat,
-    QTextCursor,
     QTextFormat,
 )
 from PyQt6.QtWidgets import QFrame, QPlainTextEdit, QTextEdit, QWidget
@@ -104,7 +103,7 @@ class _Highlighter(QSyntaxHighlighter):
 
 
 class _LineNumberArea(QWidget):
-    def __init__(self, editor: "CodeEditor") -> None:
+    def __init__(self, editor: CodeEditor) -> None:
         super().__init__(editor)
         self._editor = editor
 

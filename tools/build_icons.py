@@ -16,7 +16,7 @@ RESOURCES = ROOT / "app" / "resources"
 
 
 def main() -> None:
-    app = QGuiApplication([])
+    _app = QGuiApplication([])
     renderer = QSvgRenderer(str(SVG))
     if not renderer.isValid():
         raise RuntimeError(f"无法加载 SVG: {SVG}")

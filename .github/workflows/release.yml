@@ -37,16 +37,15 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-          python -m pip install pyinstaller
 
       - name: Run tests
         shell: pwsh
         run: python -m pytest -q
 
-      - name: Build Windows executable
+      - name: Build Windows executable (one-folder)
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --windowed --onefile `
+          pyinstaller --noconfirm --clean --windowed --onedir `
             --name "PTA-AI-Resolver" `
             --icon "app/resources/app.ico" `
             --add-data "app/resources/app.png;app/resources" `
@@ -57,10 +56,14 @@ jobs:
             --hidden-import PyQt6.QtWebEngineCore `
             main.py
 
+      - name: Verify bundled Qt WebEngine resources
+        shell: pwsh
+        run: python tools/verify_bundle.py dist/PTA-AI-Resolver
+
       - name: Package release archive
         shell: pwsh
         run: |
-          Compress-Archive -Path dist/PTA-AI-Resolver.exe, LICENSE, README.md `
+          Compress-Archive -Path dist/PTA-AI-Resolver, LICENSE, README.md `
             -DestinationPath "dist/PTA-AI-Resolver-${{ github.ref_name }}.zip"
 
       - name: Publish GitHub Release

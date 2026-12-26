@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.core.pta.compilers import DEFAULT_COMPILER, normalize
+from app.core.pta.custom_samples import load_custom_samples
 from app.core.pta.image_refs import extract_image_urls
 from app.core.pta.models import CODE_TYPES, OBJECTIVE_TYPES, Problem, Sample
 from app.core.pta.runner import DebugOutcome, PtaRunner
@@ -37,6 +38,15 @@ class SolveResult:
     detail: str = ""
     cases: list[dict[str, Any]] = field(default_factory=list)
     compile_log: str = ""
+
+
+def _with_custom_samples(problem_id: str, extra_tests: list[tuple[str, str]] | None) -> list[tuple[str, str]]:
+    merged = list(extra_tests or [])
+    for sample in load_custom_samples(problem_id):
+        pair = (sample.input, sample.output)
+        if pair not in merged:
+            merged.append(pair)
+    return merged
 
 
 def _case_dicts(samples: list[Sample], outcomes: list[DebugOutcome]) -> list[dict[str, Any]]:
@@ -140,6 +150,7 @@ class SolverLoop:
         if problem.problem_type not in CODE_TYPES:
             return SolveResult(problem.id, False, "UNSUPPORTED", detail="该题型暂不支持代码验证")
 
+        extra_tests = _with_custom_samples(problem.id, extra_tests)
         samples: list[Sample] = list(problem.samples)
         for test_input, expected in (extra_tests or []):
             samples.append(Sample(input=test_input, output=expected))
@@ -216,6 +227,7 @@ class SolverLoop:
     ) -> SolveResult:
         """Run the user's own code through PTA online debug without generating anything."""
         compiler = normalize(compiler) or DEFAULT_COMPILER
+        extra_tests = _with_custom_samples(problem.id, extra_tests)
         samples: list[Sample] = list(problem.samples)
         for test_input, expected in (extra_tests or []):
             samples.append(Sample(input=test_input, output=expected))

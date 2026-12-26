@@ -15,6 +15,11 @@ from app.infra import errors  # noqa: E402
 from app.infra.config import Settings, load_settings, save_settings  # noqa: E402
 from app.ui.theme import fonts as fonts_module  # noqa: E402
 from app.ui.theme.tokens import FONT_STACK, FONT_UI  # noqa: E402
+from app.ui.widgets.components import EmptyState  # noqa: E402
+from app.ui.widgets.message_box import MessageBox  # noqa: E402
+from app.ui.widgets.onboarding import STEPS, OnboardingDialog  # noqa: E402
+from app.ui.widgets.statement_view import StatementView  # noqa: E402
+from app.ui.widgets.toast import ToastHost, toast  # noqa: E402
 from app.ui.window_geometry import (  # noqa: E402
     DEFAULT_WINDOW_HEIGHT,
     DEFAULT_WINDOW_WIDTH,
@@ -22,11 +27,6 @@ from app.ui.window_geometry import (  # noqa: E402
     default_window_size,
     logical_default_size,
 )
-from app.ui.widgets.components import EmptyState  # noqa: E402
-from app.ui.widgets.message_box import MessageBox  # noqa: E402
-from app.ui.widgets.onboarding import STEPS, OnboardingDialog  # noqa: E402
-from app.ui.widgets.statement_view import StatementView  # noqa: E402
-from app.ui.widgets.toast import ToastHost, toast  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -48,17 +48,6 @@ def test_default_window_size_clamps_to_available_area() -> None:
     assert default_window_size(1366, 728) == (1366, 728)
     assert centered_position(0, 0, 2560, 1400, 1920, 1080) == (320, 160)
     assert centered_position(0, 0, 1920, 1040, 1920, 1040) == (0, 0)
-
-
-def test_default_window_size_is_1920x1080_device_pixels() -> None:
-    # 150% display: logical 1280x720 renders as exactly 1920x1080 physical pixels.
-    assert logical_default_size(1.5) == (1280, 720)
-    assert default_window_size(1707, 1019, 1.5) == (1280, 720)
-    assert logical_default_size(2.0) == (960, 540)
-    assert default_window_size(1000, 800, 2.0) == (960, 540)
-    assert logical_default_size(1.25) == (1536, 864)
-    # Never larger than the available desktop.
-    assert default_window_size(800, 500, 2.0) == (800, 500)
 
 
 def test_default_window_size_is_1920x1080_device_pixels() -> None:
@@ -233,72 +222,6 @@ def test_exception_hooks_forward_summary_and_detail(qapp) -> None:
         errors.uninstall_exception_hooks()
         bridge.deleteLater()
     assert errors.hooks_installed() is False
-
-
-def test_topbar_caption_buttons_react_to_single_click(qapp) -> None:
-    from PyQt6.QtCore import Qt
-    from PyQt6.QtTest import QTest
-
-    from app.ui.main_window import TopBar, WindowButton
-    from app.ui.theme.theme_manager import ThemeManager
-
-    ThemeManager.apply("LIGHT")
-
-    class ProbeTopBar(TopBar):
-        def __init__(self) -> None:
-            super().__init__()
-            self.drag_presses = 0
-            self.drag_doubles = 0
-
-        def mousePressEvent(self, event) -> None:  # noqa: N802
-            self.drag_presses += 1
-            event.accept()
-
-        def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
-            self.drag_doubles += 1
-            event.accept()
-
-    bar = ProbeTopBar()
-    bar.resize(1200, 56)
-    bar.show()
-    try:
-        hits = {"min": 0, "max": 0, "close": 0}
-        bar.minimize_requested.connect(lambda: hits.__setitem__("min", hits["min"] + 1))
-        bar.maximize_requested.connect(lambda: hits.__setitem__("max", hits["max"] + 1))
-        bar.close_requested.connect(lambda: hits.__setitem__("close", hits["close"] + 1))
-        buttons = {button.kind: button for button in bar.findChildren(WindowButton)}
-        assert set(buttons) == {"min", "max", "close"}
-
-        for kind in ("min", "max", "close"):
-            QTest.mouseClick(buttons[kind], Qt.MouseButton.LeftButton)
-            qapp.processEvents()
-            assert hits[kind] == 1, f"{kind} 按钮单击未生效"
-            # A double click must not fire the action twice (or toggle twice).
-            QTest.mouseDClick(buttons[kind], Qt.MouseButton.LeftButton)
-            qapp.processEvents()
-            assert hits[kind] == 1, f"{kind} 按钮双击被重复触发"
-        # Caption button presses must never bubble to TopBar (that started a move loop).
-        assert bar.drag_presses == 0 and bar.drag_doubles == 0
-
-        sync_hits: list[int] = []
-        bar.sync_clicked.connect(lambda: sync_hits.append(1))
-        QTest.mouseClick(bar.sync_pill, Qt.MouseButton.LeftButton)
-        qapp.processEvents()
-        assert sync_hits == [1]
-
-        theme_hits: list[int] = []
-        bar.theme_toggled.connect(lambda: theme_hits.append(1))
-        QTest.mouseClick(bar.theme_button, Qt.MouseButton.LeftButton)
-        qapp.processEvents()
-        assert theme_hits == [1]
-
-        # The brand area still bubbles to TopBar so dragging the window keeps working.
-        QTest.mouseClick(bar.brand_name, Qt.MouseButton.LeftButton)
-        qapp.processEvents()
-        assert bar.drag_presses == 1
-    finally:
-        bar.close()
-        bar.deleteLater()
 
 
 def test_topbar_caption_buttons_react_to_single_click(qapp) -> None:

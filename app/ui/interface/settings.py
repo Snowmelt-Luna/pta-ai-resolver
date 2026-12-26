@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import tempfile
 import time
 from pathlib import Path
@@ -15,10 +14,11 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import ComboBox, DoubleSpinBox, LineEdit, PasswordLineEdit, SpinBox
+from qfluentwidgets import ComboBox, DoubleSpinBox, LineEdit, PasswordLineEdit, SpinBox, SwitchButton
 
 from app.core.events import bus
-from app.core.pta.compilers import COMPILERS, label as compiler_label, sort_codes
+from app.core.pta.compilers import COMPILERS, sort_codes
+from app.core.pta.compilers import label as compiler_label
 from app.core.solver.provider import API_KEY_SECRET, CloudProvider
 from app.core.tasks import run_async
 from app.infra.config import API_PRESETS, Settings, save_settings
@@ -52,6 +52,12 @@ def _dspin(width: int = 120) -> DoubleSpinBox:
     box.setFixedHeight(34)
     box.setDecimals(1)
     return box
+
+
+def _set_switch(switch: SwitchButton, value: bool) -> None:
+    switch.blockSignals(True)
+    switch.setChecked(bool(value))
+    switch.blockSignals(False)
 
 
 class SettingsPage(QWidget):
@@ -197,6 +203,14 @@ class SettingsPage(QWidget):
         self.interval_spin.setSingleStep(0.1)
         self.interval_spin.setSuffix(" 秒")
         self._add_row(card, "提交间隔", self.interval_spin, "提交与调试之间的最小间隔，避免触发平台限频")
+
+        self.auto_submit_switch = SwitchButton(card)
+        self._add_row(card, "样例通过后自动提交", self.auto_submit_switch,
+                      "默认关闭；开启后编程题样例全通过会自动正式提交到 PTA")
+
+        self.auto_write_switch = SwitchButton(card)
+        self._add_row(card, "客观题自动写入", self.auto_write_switch,
+                      "默认关闭；开启后客观题答案自动生成即按题型整卷写入 PTA")
         return card
 
     def _build_bottom_row(self) -> QHBoxLayout:
@@ -334,6 +348,8 @@ class SettingsPage(QWidget):
         self.rounds_spin.setValue(settings.solver.max_fix_rounds)
         self.debug_timeout_spin.setValue(settings.solver.debug_timeout_sec)
         self.interval_spin.setValue(settings.pta.submit_interval_sec)
+        _set_switch(self.auto_submit_switch, settings.automation.auto_submit_programming)
+        _set_switch(self.auto_write_switch, settings.automation.auto_write_objective)
         self.theme_seg.set_current(settings.theme, emit=False)
         self._update_account()
 
@@ -357,6 +373,8 @@ class SettingsPage(QWidget):
         settings.solver.max_fix_rounds = int(self.rounds_spin.value())
         settings.solver.debug_timeout_sec = float(self.debug_timeout_spin.value())
         settings.pta.submit_interval_sec = float(self.interval_spin.value())
+        settings.automation.auto_submit_programming = bool(self.auto_submit_switch.isChecked())
+        settings.automation.auto_write_objective = bool(self.auto_write_switch.isChecked())
         return settings
 
     def _update_account(self) -> None:
@@ -365,7 +383,7 @@ class SettingsPage(QWidget):
         session = getattr(owner, "session", None)
         cookies = getattr(session, "cookies", None) or {}
         logged = bool(cookies)
-        name = getattr(owner, "user_name", "") or ("Snowmelt-Luna" if logged else "未登录")
+        name = getattr(owner, "user_name", "") or ("已登录" if logged else "未登录")
         self.account_name.setText(name if logged else "未登录")
         self.account_sub.setText(
             "已登录 · 会话有效，可同步题库与提交记录" if logged else "登录后可同步题库与提交记录"
@@ -408,6 +426,8 @@ class SettingsPage(QWidget):
         self.rounds_spin.setValue(defaults.solver.max_fix_rounds)
         self.debug_timeout_spin.setValue(defaults.solver.debug_timeout_sec)
         self.interval_spin.setValue(defaults.pta.submit_interval_sec)
+        _set_switch(self.auto_submit_switch, defaults.automation.auto_submit_programming)
+        _set_switch(self.auto_write_switch, defaults.automation.auto_write_objective)
         self.theme_seg.set_current(defaults.theme, emit=False)
         ThemeManager.apply(defaults.theme)
         self._toast("info", "已恢复默认值", "点击「保存设置」后生效")
@@ -416,6 +436,11 @@ class SettingsPage(QWidget):
         collected = self._collect()
         if not collected.api.base_url or not collected.api.model:
             self._toast("warning", "请填写完整", "Base URL 与模型名称不能为空")
+            return
+        try:
+            Settings.model_validate(collected.model_dump())
+        except ValueError as exc:
+            self._toast("warning", "配置不合法", str(exc))
             return
         target = self.settings()
         target.theme = collected.theme
@@ -427,6 +452,8 @@ class SettingsPage(QWidget):
         target.solver.max_fix_rounds = collected.solver.max_fix_rounds
         target.solver.debug_timeout_sec = collected.solver.debug_timeout_sec
         target.pta.submit_interval_sec = collected.pta.submit_interval_sec
+        target.automation.auto_submit_programming = collected.automation.auto_submit_programming
+        target.automation.auto_write_objective = collected.automation.auto_write_objective
         try:
             save_settings(target)
         except OSError as exc:
@@ -462,19 +489,17 @@ class SettingsPage(QWidget):
         self.conn_pill.set_tone("accent", "测试中…")
         self.conn_pill.setVisible(True)
         self.conn_hint.setText("")
-        probe_file = Path(tempfile.gettempdir()) / f"pta_key_probe_{os.getpid()}.bin"
-
         def job():
-            store = SecretStore(probe_file)
-            store.set(API_KEY_SECRET, key)
-            provider = CloudProvider(collected, secrets=store)
-            try:
-                started = time.monotonic()
-                reply = provider.chat("You are a connectivity probe. Reply with OK only.", "ping")
-                return time.monotonic() - started, (reply or "").strip()[:40]
-            finally:
-                provider.close()
-                probe_file.unlink(missing_ok=True)
+            with tempfile.TemporaryDirectory(prefix="pta_key_probe_") as probe_dir:
+                store = SecretStore(Path(probe_dir) / "secrets.bin")
+                store.set(API_KEY_SECRET, key)
+                provider = CloudProvider(collected, secrets=store)
+                try:
+                    started = time.monotonic()
+                    reply = provider.chat("You are a connectivity probe. Reply with OK only.", "ping")
+                    return time.monotonic() - started, (reply or "").strip()[:40]
+                finally:
+                    provider.close()
 
         run_async(job, on_done=self._on_test_done, on_error=self._on_test_error)
 

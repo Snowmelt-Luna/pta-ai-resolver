@@ -648,8 +648,11 @@ class WorkbenchPage(QWidget):
     def _queue_row(self, entry) -> QFrame:
         pal = palette()
         text, color_key = _QUEUE_STATE.get(entry.state, ("○ 排队", "text_tertiary"))
-        if entry.state == "done" and entry.status == "UNVERIFIED":
-            text = "√ 已生成"
+        if entry.state == "done" and entry.status in ("AC", "UNVERIFIED", "GENERATED"):
+            text = "√ 已生成 · 待提交"
+            color_key = "accent"
+        elif entry.state == "done" and entry.status in ("ACCEPTED", "AC_SUBMITTED", "OBJECTIVE_SAVED"):
+            text = "√ 已通过"
         if entry.state == "failed" and entry.status:
             status_text = {
                 "SAMPLE_FAILED": "样例未通过",

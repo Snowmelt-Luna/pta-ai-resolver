@@ -10,8 +10,15 @@ from dataclasses import dataclass
 
 from qfluentwidgets import isDarkTheme
 
+from app.ui.theme.fonts import ui_font_stack
+
 FONT_UI = "HarmonyOS Sans SC"
 FONT_STACK = "'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'Segoe UI', sans-serif"
+
+
+def font_stack() -> str:
+    """Runtime font stack reflecting whether bundled fonts actually loaded."""
+    return ui_font_stack()
 FONT_MONO = "Cascadia Mono"
 FONT_MONO_STACK = "'Cascadia Mono', 'Consolas', 'Courier New', monospace"
 

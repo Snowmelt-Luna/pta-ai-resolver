@@ -36,7 +36,10 @@ def extract_json(text: str) -> dict[str, Any]:
 
     match = _FENCE_RE.search(cleaned)
     if match:
-        parsed = json.loads(match.group(1))
+        try:
+            parsed = json.loads(match.group(1))
+        except ValueError as exc:
+            raise ProviderError("模型输出中的 JSON 代码块无法解析") from exc
         if isinstance(parsed, dict):
             return parsed
 
@@ -62,7 +65,10 @@ def extract_json(text: str) -> dict[str, Any]:
             elif char == "}":
                 depth -= 1
                 if depth == 0:
-                    parsed = json.loads(cleaned[start:index + 1])
+                    try:
+                        parsed = json.loads(cleaned[start:index + 1])
+                    except ValueError as exc:
+                        raise ProviderError("模型输出中的 JSON 对象无法解析") from exc
                     if isinstance(parsed, dict):
                         return parsed
                     break

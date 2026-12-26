@@ -21,19 +21,24 @@ from PyQt6.QtWidgets import (
 
 from app.ui.theme.tokens import (
     FONT_MONO,
-    FONT_STACK,
     RADIUS_LG,
     RADIUS_MD,
     RADIUS_SM,
     SPACE_MD,
-    SPACE_SM,
+    font_stack,
     palette,
     scrollbar_qss,
     tone,
 )
 from app.ui.widgets.glyphs import IconBadge
 
-_FONT_STACK_UI = FONT_STACK
+_FONT_STACK_UI = font_stack()
+
+
+def refresh_font_stack() -> None:
+    """Refresh the cached CSS stack after ``load_ui_fonts()`` has run."""
+    global _FONT_STACK_UI
+    _FONT_STACK_UI = font_stack()
 
 
 def style_label(

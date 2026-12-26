@@ -12,11 +12,19 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
+from app.core.events import bus
 from app.core.pta.client import PtaClient, PtaError
 from app.core.pta.compilers import DEFAULT_COMPILER, normalize
 from app.core.pta.models import JudgeResult, Problem, ProblemType
 from app.infra.db import connect
 from app.infra.logger import logger
+
+_TERMINAL_FAILURES = frozenset({
+    "WRONG_ANSWER", "COMPILE_ERROR", "RUNTIME_ERROR", "TIME_LIMIT_EXCEEDED",
+    "MEMORY_LIMIT_EXCEEDED", "PRESENTATION_ERROR", "PARTIAL_ACCEPTED",
+    "NON_ZERO_EXIT_CODE", "SEGMENTATION_FAULT", "MULTIPLE_ERROR",
+    "OUTPUT_LIMIT_EXCEEDED", "FLOAT_ERROR",
+})
 
 
 @dataclass
@@ -73,6 +81,7 @@ class PtaRunner:
             if result.is_final and (not want_case or result.cases or not result.compile.success):
                 break
             if time.monotonic() >= deadline:
+                result.timed_out = True
                 break
             time.sleep(self.poll_interval)
         return result
@@ -102,6 +111,13 @@ class PtaRunner:
             )
         except PtaError as exc:
             return DebugOutcome(ok=False, status="ENV_ERROR", detail=str(exc))
+
+        if result.timed_out:
+            outcome = DebugOutcome(
+                ok=False, status="TIMEOUT", detail="等待在线调试结果超时，请稍后重试", expected=expected,
+            )
+            self._record_debug(problem, compiler, code, test_input, outcome)
+            return outcome
 
         case = next((c for c in result.cases if c.name == "custom"), None) or (result.cases[0] if result.cases else None)
         if not result.compile.success:
@@ -163,8 +179,8 @@ class PtaRunner:
             outcomes.append(
                 self.debug(exam_id, problem, code, test_input, compiler, expected)
             )
-            # A compile error repeats for every case; stop after the first.
-            if outcomes[-1].status == "COMPILE_ERROR":
+            # A compile error or timeout repeats for every case; stop after the first.
+            if outcomes[-1].status in ("COMPILE_ERROR", "TIMEOUT", "ENV_ERROR"):
                 break
         return outcomes
 
@@ -206,7 +222,8 @@ class PtaRunner:
             submission_id, custom_test=False,
             timeout=timeout if timeout is not None else self.judge_timeout,
         )
-        self._update_submission(result)
+        if not result.timed_out:
+            self._update_submission(result)
         return submission_id, result
 
     def submit_objective(self, exam_id: str, problem_type: ProblemType,
@@ -253,6 +270,13 @@ class PtaRunner:
 
     @staticmethod
     def _update_submission(result: JudgeResult) -> None:
+        status = (result.status or "").upper()
+        if status == "ACCEPTED":
+            problem_status: str | None = "PROBLEM_ACCEPTED"
+        elif status in _TERMINAL_FAILURES:
+            problem_status = "PROBLEM_WRONG_ANSWER"
+        else:
+            problem_status = None
         try:
             with connect() as conn:
                 conn.execute(
@@ -262,16 +286,17 @@ class PtaRunner:
                     (result.status, result.score, result.time_sec, result.memory_bytes,
                      result.judged_at, _judge_json(result), result.submission_id),
                 )
-                conn.execute(
-                    "UPDATE problems SET problem_status=? WHERE id=("
-                    "SELECT problem_set_problem_id FROM submissions WHERE id=?)",
-                    (
-                        "PROBLEM_ACCEPTED" if result.status == "ACCEPTED" else "PROBLEM_WRONG_ANSWER",
-                        result.submission_id,
-                    ),
-                )
+                if problem_status:
+                    conn.execute(
+                        "UPDATE problems SET problem_status=? WHERE id=("
+                        "SELECT problem_set_problem_id FROM submissions WHERE id=?)",
+                        (problem_status, result.submission_id),
+                    )
         except Exception as exc:  # noqa: BLE001
             logger.warning("判题结果落库失败: %s", exc)
+            return
+        if problem_status:
+            bus.progress_changed.emit()
 
 
 def _judge_json(result: JudgeResult) -> str:

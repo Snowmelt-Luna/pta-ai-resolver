@@ -35,6 +35,10 @@ from app.ui.interface.workbench import WorkbenchPage
 from app.ui.theme.native import apply_window_chrome
 from app.ui.theme.theme_manager import ThemeManager, theme_signals
 from app.ui.theme.tokens import palette
+from app.ui.widgets.components import refresh_children, style_label
+from app.ui.widgets.message_box import MessageBox
+from app.ui.widgets.onboarding import OnboardingDialog
+from app.ui.widgets.toast import toast
 from app.ui.window_geometry import (
     DEFAULT_WINDOW_HEIGHT,
     DEFAULT_WINDOW_WIDTH,
@@ -43,10 +47,6 @@ from app.ui.window_geometry import (
     centered_position,
     default_window_size,
 )
-from app.ui.widgets.components import refresh_children, style_label
-from app.ui.widgets.message_box import MessageBox
-from app.ui.widgets.onboarding import OnboardingDialog
-from app.ui.widgets.toast import toast
 
 _NAV_ITEMS = (("workbench", "工作台"), ("solver", "题库"), ("records", "记录"), ("settings", "设置"))
 
@@ -358,6 +358,7 @@ class TopBar(QWidget):
     account_sync = pyqtSignal()
     account_logout = pyqtSignal()
     account_login = pyqtSignal()
+    retry_failed_requested = pyqtSignal()
     help_requested = pyqtSignal()
     minimize_requested = pyqtSignal()
     maximize_requested = pyqtSignal()
@@ -369,6 +370,7 @@ class TopBar(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedHeight(56)
         self._logged_in = False
+        self._failed_count = 0
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(20, 0, 8, 0)
@@ -448,12 +450,16 @@ class TopBar(QWidget):
         )
         if self._logged_in:
             menu.addAction("同步官方数据", self.account_sync.emit)
+            if self._failed_count > 0:
+                menu.addAction(f"重试失败题集（{self._failed_count}）", self.retry_failed_requested.emit)
             menu.addAction("新手引导", self.help_requested.emit)
             menu.addSeparator()
             menu.addAction("退出登录", self.account_logout.emit)
         else:
             menu.addAction("登录 PTA", self.account_login.emit)
             menu.addAction("同步官方数据", self.account_sync.emit)
+            if self._failed_count > 0:
+                menu.addAction(f"重试失败题集（{self._failed_count}）", self.retry_failed_requested.emit)
             menu.addAction("新手引导", self.help_requested.emit)
         menu.exec(self.account.mapToGlobal(QPoint(0, self.account.height() + 4)))
 
@@ -491,6 +497,9 @@ class TopBar(QWidget):
     def set_user_name(self, name: str) -> None:
         self.account.set_name(name, self._logged_in)
         self.account.apply_theme()
+
+    def set_failed_sets(self, count: int) -> None:
+        self._failed_count = max(0, int(count))
 
     def set_status(self, message: str, kind: str | None = None) -> None:
         pal = palette()
@@ -570,6 +579,7 @@ class MainWindow(QMainWindow):
         self._login_started = False
         self._onboarding_dialog: OnboardingDialog | None = None
         self._error_dialog_open = False
+        self._sync_failed_sets: list[str] = []
 
         self.session = SessionKeeper(self.settings)
         self.login_flow = LoginFlow(self.settings, self.session, self)
@@ -680,6 +690,7 @@ class MainWindow(QMainWindow):
         self.topbar.theme_toggled.connect(self._toggle_theme)
         self.topbar.sync_clicked.connect(self._on_sync_clicked)
         self.topbar.account_sync.connect(self._on_sync_clicked)
+        self.topbar.retry_failed_requested.connect(self._retry_failed_sets)
         self.topbar.account_login.connect(self._start_login)
         self.topbar.account_logout.connect(self.request_logout)
         self.topbar.help_requested.connect(self.show_onboarding)
@@ -854,34 +865,49 @@ class MainWindow(QMainWindow):
             return
         self.start_sync("auto")
 
-    def start_sync(self, mode: str = "auto") -> None:
+    def start_sync(self, mode: str = "auto", only_set_ids: list[str] | None = None) -> None:
         if self._sync_thread is not None and self._sync_thread.isRunning():
             self.topbar.set_status("正在同步中，请稍候…")
             return
         if not self.session.cookie_records:
             self.topbar.set_status("未登录")
             return
-        self._sync_thread = SyncWorker(self.settings, self.session.cookie_records, mode, self)
+        self._sync_thread = SyncWorker(
+            self.settings, self.session.cookie_records, mode, self,
+            only_set_ids=only_set_ids,
+        )
         self._sync_thread.progressed.connect(self.topbar.set_status)
         self._sync_thread.synced.connect(self._on_sync_done)
         self._sync_thread.failed.connect(self._on_sync_failed)
         self.topbar.set_status("正在同步 PTA 数据…")
         self._sync_thread.start()
 
+    def _retry_failed_sets(self) -> None:
+        if not self._sync_failed_sets:
+            return
+        self.start_sync("auto", only_set_ids=list(self._sync_failed_sets))
+        self.topbar.set_status(f"正在重试 {len(self._sync_failed_sets)} 个失败题集…")
+
     def _on_sync_done(self, report) -> None:
+        failed = getattr(report, "failed_sets", None) or []
+        self._sync_failed_sets = sorted({str(item.get("id") or "") for item in failed if item.get("id")})
+        self.topbar.set_failed_sets(len(self._sync_failed_sets))
         logger.info(
-            "同步完成：%s 个题目集，%s 道题，%s 条提交",
-            getattr(report, "sets", 0), getattr(report, "problems", 0), getattr(report, "submissions", 0),
+            "同步完成：%s 个题目集，%s 道题，%s 条提交，%s 项失败",
+            getattr(report, "sets", 0), getattr(report, "problems", 0),
+            getattr(report, "submissions", 0), len(failed),
         )
         bus.problem_sets_loaded.emit([])
         bus.progress_changed.emit()
         parts = [f"已同步 · {getattr(report, 'sets', 0)} 个题目集"]
         if getattr(report, "problems", 0):
             parts.append(f"{report.problems} 道题")
-        errors = getattr(report, "errors", None) or []
-        if errors:
-            parts.append(f"{len(errors)} 项失败")
-        self.topbar.set_status(" · ".join(parts), "warn" if errors else "ok")
+        if failed:
+            parts.append(f"{len(failed)} 项失败")
+            detail = "\n".join(f"· {item.get('title')} {item.get('stage')}: {item.get('reason')}" for item in failed[:8])
+            self.topbar.sync_pill.setToolTip(f"同步失败题集：\n{detail}")
+            self._toast("warning", "部分题集同步失败", f"{len(failed)} 项失败，可在账号菜单点「重试失败题集」")
+        self.topbar.set_status(" · ".join(parts), "warn" if failed else "ok")
 
     def _on_sync_failed(self, message: str) -> None:
         logger.warning("同步失败: %s", message)
@@ -919,7 +945,8 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802
         self.coordinator.stop()
         if self._sync_thread is not None and self._sync_thread.isRunning():
-            self._sync_thread.wait(1500)
+            self._sync_thread.requestInterruption()
+            self._sync_thread.wait(5000)
         self.login_flow.cleanup()
         self.session.client.close()
         super().closeEvent(event)

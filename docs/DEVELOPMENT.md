@@ -37,10 +37,11 @@ tools/                      # build_icons.py
 ## 3. 测试
 
 ```powershell
-python -m pytest -q            # 52 项，覆盖协议解析、在线调试/提交、解题循环、同步、配置、DPAPI 与 UI 外壳
+python -m pytest -q            # 75 项，覆盖协议解析、限频与 429 冷却、在线调试/提交、解题循环、同步、配置、DPAPI、UI 外壳与 v0.4.0 回归
+python -m ruff check app tests tools
 ```
 
-- `tests/conftest.py` 用 autouse fixture 把 `data_dir / db_path` 重定向到临时目录，**单测不会读写真实数据库与配置**。
+- `tests/conftest.py` 在导入任何 app 模块前设置 `PTA_RESOLVER_DATA_DIR`，并通过 autouse fixture 把 `data_dir / db_path / app.log` 重定向到临时目录，**单测不会读写真实数据库、配置与日志**。
 - `tests/test_runner_sync.py` / `test_protocol.py` 用 `httpx.MockTransport` 构造官方响应，不依赖网络。
 - 不要写死真实题目集/账号；需要手工联调时写临时脚本放 `%TEMP%`，验证完删除。
 - `tests/test_ui_polish.py` 以 `QT_QPA_PLATFORM=offscreen` 覆盖：默认 1920×1080 物理像素换算（100% / 125% / 150% / 200% DPI）、字体加载、`EmptyState`、`MessageBox`、Toast 自动清理、新手引导翻页、异常钩子转发、顶栏标题栏按钮单击生效与拖拽事件隔离。
@@ -56,7 +57,7 @@ python -m pytest -q            # 52 项，覆盖协议解析、在线调试/提�
 7. **无边框窗口**：`FramelessWindowHint`；`windowHandle().startSystemMove/startSystemResize` 负责拖动与缩放；8 个 5px 拖拽柄由 `MainWindow._layout_grips()` 在 `resizeEvent` 里定位，最大化时隐藏；`theme/native.py` 负责 Win11 圆角与深色边框（老系统自动忽略）。
 8. **代码编辑器**：占位文字由 `paintEvent` 自绘（跟随主题 `text_tertiary`）；当前行高亮用不透明 `palette.current_line`。
 9. **判题视图模型**：后端结果先转 `JudgeView`（`view_from_judge / view_from_solve / view_from_debug`），面板只负责渲染；失败用例优先于通过用例显示。
-10. **字体的唯一入口**：`theme/fonts.py:load_ui_fonts()` 在 `QApplication` 创建后调用一次；`tokens.FONT_UI / FONT_STACK` 与 `style_label()` 只引用令牌，不在业务代码里写字体名。打包时必须带上 `app/resources/fonts`。
+10. **字体的唯一入口**：`theme/fonts.py:load_ui_fonts()` 在 `QApplication` 创建后调用一次；`tokens.font_stack()` 动态反映内置字体是否加载成功，并由 `main.py:refresh_font_stack()` 刷新；打包时必须带上 `app/resources/fonts`。
 11. **换行 QLabel 的坑**：`wordWrap=True` 的标签如果同时设置 `addWidget(..., alignment)` 或 `setMaximumWidth`，布局会按单行 `sizeHint` 给高度，换行文字被压成细条。`EmptyState` 的说明文字因此按“普通全宽布局项 + 标签自身 `AlignCenter`”放置；新组件请沿用。
 12. **弹窗与提示**：原生 `QMessageBox` / qfluentwidgets `InfoBar` 已全面替换为 `widgets/message_box.py:MessageBox` 与 `widgets/toast.py:toast`；确认类操作统一 `MessageBox.confirm(...)`，破坏性操作传 `danger=True`。
 13. **图标**：`widgets/glyphs.py:paint_glyph` 在 24×24 坐标系绘制线性图标，`GlyphIcon` / `IconBadge` 直接跟随主题色；新增图标只需加一个分支。内置字体不含 `✓` `✗`，界面文本使用 `√` `×` `●` `○` 等已覆盖字形。
@@ -80,14 +81,16 @@ python tools/build_icons.py    # 生成 app/resources/app.png (512²) 与 app.ic
 ## 7. 打包与发布
 
 ```powershell
-pyinstaller --noconfirm --clean --windowed --onefile --name "PTA-AI-Resolver" `
+pyinstaller --noconfirm --clean --windowed --onedir --name "PTA-AI-Resolver" `
   --icon "app/resources/app.ico" --add-data "app/resources/app.png;app/resources" `
   --add-data "app/resources/fonts;app/resources/fonts" `
   --collect-all PyQt6 --collect-all qfluentwidgets `
   --hidden-import PyQt6.QtWebEngineWidgets --hidden-import PyQt6.QtWebEngineCore main.py
+python tools/verify_bundle.py dist/PTA-AI-Resolver
 ```
 
-推送 `v*` 标签触发 `.github/workflows/release.yml`：校验 tag 与版本号 → 安装依赖 → `pytest` → PyInstaller 构建 → 压缩 → GitHub Release。
+推送 `v*` 标签触发 `.github/workflows/release.yml`：校验 tag 与版本号 → 安装依赖 → `pytest` → PyInstaller one-folder 构建 → `verify_bundle.py` 校验 Qt WebEngine 资源 → 压缩 → GitHub Release。普通 push / PR 触发 `.github/workflows/ci.yml` 运行 `pytest` 与 `ruff check`。
+`main.py:_configure_frozen_qt()` 在冻结运行态显式设置 `QT_PLUGIN_PATH` / `QTWEBENGINEPROCESS_PATH` / `QTWEBENGINE_RESOURCES_PATH` / `QTWEBENGINE_LOCALES_PATH`，避免 WebEngine 子进程找不到资源。
 
 发布新版本时**只需改一处**：`app/__init__.py` 的 `__version__`（顶部品牌版本、新手引导卡片、`pyproject.toml` 动态版本都读取它）。随后 `git tag vX.Y.Z && git push origin vX.Y.Z`；若 tag 与 `__version__` 不一致，CI 会在第一步失败并提示。
 

@@ -11,8 +11,8 @@ from PyQt6.QtCore import (
     QEasingCurve,
     QEvent,
     QPropertyAnimation,
-    QTimer,
     Qt,
+    QTimer,
     pyqtSignal,
 )
 from PyQt6.QtWidgets import (
@@ -68,7 +68,7 @@ class ToastCard(QFrame):
         self.content_label = QLabel(content or "", self)
         self.content_label.setWordWrap(True)
         self.content_label.setVisible(bool(content))
-        self.content_label.setMaximumWidth(360)
+        self.content_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         texts.addWidget(self.title_label)
         texts.addWidget(self.content_label)
         layout.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignTop)

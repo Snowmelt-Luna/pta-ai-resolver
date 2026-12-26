@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter
 from PyQt6.QtWidgets import (
+    QApplication,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -19,6 +20,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from qfluentwidgets import LineEdit
 
 from app.core.events import bus
 from app.core.pta.sync import load_all_progress
@@ -29,14 +31,12 @@ from app.ui.theme.tokens import (
     FONT_MONO,
     FONT_MONO_STACK,
     FONT_UI,
-    RADIUS_LG,
     RADIUS_MD,
     palette,
     scrollbar_qss,
 )
 from app.ui.widgets.components import (
     Card,
-    ClickableRow,
     ElideLabel,
     EmptyState,
     FlatButton,
@@ -344,6 +344,9 @@ class RecordsPage(QWidget):
         self._tab = "history"
         self._records: list[dict] = []
         self._log_loaded = False
+        self._log_level = "ALL"
+        self._log_keyword = ""
+        self._log_lines: list[str] = []
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(28, 22, 28, 20)
@@ -493,6 +496,26 @@ class RecordsPage(QWidget):
         layout.setSpacing(0)
 
         self.logs_card = Card(padding=14)
+        controls = QHBoxLayout(self.logs_card)
+        controls.setSpacing(8)
+        self.log_level_seg = SegmentedControl(self.logs_card)
+        for key, text in (("ALL", "全部"), ("INFO", "信息"), ("WARNING", "警告"), ("ERROR", "错误")):
+            self.log_level_seg.add_item(key, text)
+        self.log_level_seg.set_current("ALL", emit=False)
+        self.log_level_seg.changed.connect(self._on_log_level_changed)
+        self.log_search = LineEdit(self.logs_card)
+        self.log_search.setPlaceholderText("筛选日志关键字")
+        self.log_search.setFixedHeight(30)
+        self.log_search.setFixedWidth(220)
+        self.log_search.textChanged.connect(self._on_log_keyword_changed)
+        self.log_copy_button = FlatButton("复制日志", "ghost", self.logs_card, small=True)
+        self.log_copy_button.clicked.connect(self._on_copy_logs)
+        controls.addWidget(self.log_level_seg)
+        controls.addWidget(self.log_search)
+        controls.addStretch(1)
+        controls.addWidget(self.log_copy_button)
+        self.logs_card.body.addLayout(controls)
+
         self.logs_stack = QStackedWidget(self.logs_card)
         self.logs_stack.setStyleSheet("QStackedWidget { background: transparent; border: none; }")
         self.log_view = QPlainTextEdit(self.logs_stack)
@@ -529,11 +552,44 @@ class RecordsPage(QWidget):
             starter()
             toast(self, "info", "开始同步", "正在从 PTA 同步官方提交记录与做题状态")
 
+    def _log_matches(self, line: str) -> bool:
+        if self._log_level != "ALL" and f"| {self._log_level:<7} |" not in line:
+            return False
+        if self._log_keyword and self._log_keyword not in line.lower():
+            return False
+        return True
+
+    def _render_logs(self) -> None:
+        lines = [line for line in self._log_lines if self._log_matches(line)]
+        self.log_view.setPlainText("\n".join(lines))
+        self.log_view.verticalScrollBar().setValue(self.log_view.verticalScrollBar().maximum())
+        self.logs_stack.setCurrentWidget(self.log_view if lines else self.logs_empty)
+
+    def _on_log_level_changed(self, key: str) -> None:
+        self._log_level = key
+        self._render_logs()
+
+    def _on_log_keyword_changed(self, text: str) -> None:
+        self._log_keyword = (text or "").strip().lower()
+        self._render_logs()
+
+    def _on_copy_logs(self) -> None:
+        clipboard = QApplication.clipboard()
+        if clipboard is None:
+            return
+        clipboard.setText(self.log_view.toPlainText())
+        toast(self, "success", "已复制", "当前筛选后的日志已复制到剪贴板")
+
     def _on_log_line(self, _level: str, message: str) -> None:
-        if self._tab == "logs":
+        if self._tab != "logs":
+            return
+        self._log_lines.append(message)
+        self._log_lines = self._log_lines[-400:]
+        if self._log_matches(message):
             if self.logs_stack.currentWidget() is not self.log_view:
                 self.logs_stack.setCurrentWidget(self.log_view)
             self.log_view.appendPlainText(message)
+            self.log_view.verticalScrollBar().setValue(self.log_view.verticalScrollBar().maximum())
 
     def show_page(self, key: str) -> None:
         mapping = {"history": 0, "stats": 1, "logs": 2}
@@ -697,10 +753,8 @@ class RecordsPage(QWidget):
             text = path.read_text(encoding="utf-8", errors="ignore") if path.exists() else ""
         except OSError:
             text = ""
-        lines = text.splitlines()[-400:]
-        self.log_view.setPlainText("\n".join(lines))
-        self.log_view.verticalScrollBar().setValue(self.log_view.verticalScrollBar().maximum())
-        self.logs_stack.setCurrentWidget(self.log_view if lines else self.logs_empty)
+        self._log_lines = text.splitlines()[-400:]
+        self._render_logs()
 
     # ------------------------------------------------------------------ detail
     def _show_detail(self, record: dict) -> None:

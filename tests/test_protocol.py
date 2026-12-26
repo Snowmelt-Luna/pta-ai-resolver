@@ -7,7 +7,7 @@ import json
 import httpx
 import pytest
 
-from app.core.pta.client import PtaClient, ProblemStore, parse_judge_detail
+from app.core.pta.client import ProblemStore, PtaClient, parse_judge_detail
 from app.core.pta.compilers import COMPILERS, get_compiler, pick_default, sort_codes
 from app.core.pta.models import Problem, ProblemSet, ProblemType
 from app.core.pta.session import SessionKeeper

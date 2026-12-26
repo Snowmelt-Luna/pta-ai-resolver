@@ -8,7 +8,7 @@
 
 <br/>
 
-[![Release](https://img.shields.io/github/v/release/Snowmelt-Luna/pta-ai-resolver?style=flat-square&color=4F46E5&label=release&logo=github)](https://github.com/Snowmelt-Luna/pta-ai-resolver/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0-0EA5E9?style=flat-square)](LICENSE) [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/) [![PyQt6](https://img.shields.io/badge/PyQt6-6.11-41CD52?style=flat-square&logo=qt&logoColor=white)](https://www.riverbankcomputing.com/software/pyqt/) [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows&logoColor=white)](https://www.microsoft.com/) [![Tests](https://img.shields.io/badge/tests-58%20passed-0E9F6E?style=flat-square)](tests/) [![Stars](https://img.shields.io/github/stars/Snowmelt-Luna/pta-ai-resolver?style=flat-square&color=FBBF24&logo=github)](https://github.com/Snowmelt-Luna/pta-ai-resolver/stargazers)
+[![Release](https://img.shields.io/github/v/release/Snowmelt-Luna/pta-ai-resolver?style=flat-square&color=4F46E5&label=release&logo=github)](https://github.com/Snowmelt-Luna/pta-ai-resolver/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0-0EA5E9?style=flat-square)](LICENSE) [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/) [![PyQt6](https://img.shields.io/badge/PyQt6-6.11-41CD52?style=flat-square&logo=qt&logoColor=white)](https://www.riverbankcomputing.com/software/pyqt/) [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows&logoColor=white)](https://www.microsoft.com/) [![Tests](https://img.shields.io/badge/tests-75%20passed-0E9F6E?style=flat-square)](tests/) [![Stars](https://img.shields.io/github/stars/Snowmelt-Luna/pta-ai-resolver?style=flat-square&color=FBBF24&logo=github)](https://github.com/Snowmelt-Luna/pta-ai-resolver/stargazers)
 
 **让每一道题，都有可验证的答案。**
 
@@ -105,14 +105,15 @@
 | 页面 | 能做什么 |
 |---|---|
 | **工作台** | 已通过 / 已尝试 / 待修正 / 今日提交四项指标；继续学习（当前题目集进度 + 下一道未作答题目一键进入）；全部题目集完成度；最近提交；批量运行队列实时进度 |
-| **题库** | 三栏工作区：① 题目列表（筛选胶囊：全部 / 未作答 / 未通过 / 已通过 / 已收藏；搜索；多选批量解题；收藏星标）② 题面（PTA Markdown 子集 + 图片本地缓存，失败用例说明清晰）③ 语言下拉（该题目集开放的编译器）+ 代码编辑器（行号 / 高亮 / 草稿自动保存）+ 判题面板（状态、得分、用例表、失败差异、编译与运行输出）；底部队列条 |
-| **记录** | 判题历史（点击查看用例详情与编译输出）、统计（总提交 / 通过提交 / 通过率 / 平均分 + 题目集完成度 + 近 7 天提交柱状图）、运行日志（实时追加） |
-| **设置** | 模型与连接（DeepSeek / 通义千问 / Kimi / OpenAI 预设与自定义 OpenAI 兼容端点，API Key 加密保存，一键「测试连接」）；解题（默认语言 / AI 并发 / 最大修复轮次 / 调试超时 / 提交间隔）；外观与引导（主题即时预览、重看新手引导）；账号（登录状态 / 退出登录）；吸底保存条 |
+| **题库** | 三栏工作区：① 题目列表（筛选胶囊：全部 / 未作答 / 未通过 / 已通过 / 有草稿 / 已收藏；搜索防抖；多选批量解题与批量提交；草稿标记与收藏星标）② 题面（PTA Markdown 子集 + 图片异步预缓存与本地缓存，失败用例说明清晰）③ 语言下拉（该题目集开放的编译器）+ 代码编辑器（行号 / 高亮 / 草稿自动保存）+ 判题面板（状态、得分、用例表、失败差异、一键「按此反馈修复代码」、编译与运行输出）；底部队列条提供「提交本次成功」；记住每题集上次浏览断点 |
+| **记录** | 判题历史（点击查看用例详情与编译输出）、统计（总提交 / 通过提交 / 通过率 / 平均分 + 题目集完成度 + 近 7 天提交柱状图）、运行日志（级别筛选、关键字检索、一键复制） |
+| **设置** | 模型与连接（DeepSeek / 通义千问 / Kimi / OpenAI 预设与自定义 OpenAI 兼容端点，API Key 加密保存，一键「测试连接」）；解题（默认语言 / AI 并发 / 最大修复轮次 / 调试超时 / 提交间隔 / 样例通过后自动提交编程题 / 客观题自动写入，后两项默认关闭）；外观与引导（主题即时预览、重看新手引导）；账号（登录状态 / 退出登录）；吸底保存条 |
 
 **细节设计**
 
 - **空态不是空白**：未同步题库、筛选无结果、无判题记录、队列空闲等场景，均显示矢量图标 + 原因说明 + 下一步按钮（如「立即同步题库」「清空筛选」「同步官方记录」）。
 - **确认与反馈**：退出登录、清空代码、取消全部任务、恢复默认设置均有二次确认；操作结果用顶部居中的圆角 Toast 轻提示。
+- **快捷键**：`Ctrl+K` 聚焦搜索、`Ctrl+Enter` 提交到 PTA、`Ctrl+D` 在线调试、`Ctrl+S` 保存草稿、`Alt+↑/↓` 切换题目、`Esc` 收起队列条。
 - **异常优雅降级**：任何未捕获异常都会写入滚动日志并弹出「出现了一点问题」对话框，附带可滚动的 traceback 与「复制错误信息」按钮，关闭后应用继续可用。
 - **极端内容**：超长题名单行省略并保留悬浮完整标题；大量条目滚动区按需渲染；缺字段/题面已不在缓存中的记录有明确占位说明。
 
@@ -248,10 +249,10 @@ sequenceDiagram
 
 | 验证项 | 结果 |
 |---|---|
-| 官方数据同步 | 8 个题目集 · 644 道题 · 744 条官方提交记录，进度与完成度实时聚合 |
+| 官方数据同步 | 8 个题目集 · 644 道题 · 793 条官方提交记录，进度与完成度实时聚合 |
 | 真实解题与提交 | 7-82、7-83、7-88 等题目 1 轮样例 AC 后提交，判题 **Accepted · 10/10** |
 | 失败反馈闭环 | 故意提交错误代码 → **WA · 0/10**，判题面板优先展示 5 个失败用例 → 还原代码重提 **Accepted** |
-| 自动化回归 | **58 项** pytest 全部通过（协议解析、在线调试 / 提交、解题循环、同步、配置与 DPAPI、UI 外壳、版本管理） |
+| 自动化回归 | **75 项** pytest 全部通过 + `ruff check` 零告警（协议解析、限频与 429 冷却、在线调试 / 提交、解题循环、同步、配置与 DPAPI、UI 外壳、版本管理） |
 | 界面验证 | 实机逐页截图核对：亮暗主题、四步引导、空态、Toast、确认框、异常框与三栏布局 |
 
 ---
@@ -260,7 +261,7 @@ sequenceDiagram
 
 ### 直接下载（推荐）
 
-1. 前往 [Releases](https://github.com/Snowmelt-Luna/pta-ai-resolver/releases/latest) 下载 `PTA-AI-Resolver-v0.3.1.zip`（约 294 MB，已内置运行时与字体）。
+1. 前往 [Releases](https://github.com/Snowmelt-Luna/pta-ai-resolver/releases/latest) 下载 `PTA-AI-Resolver-v0.4.0.zip`（内置 Qt WebEngine 运行时与字体，one-folder 形态）。
 2. 解压后双击 `PTA-AI-Resolver.exe`（仅 Windows 10/11，无需 Python 环境）。
 3. 首次启动按四步引导完成：欢迎 → 登录 PTA → 配置模型 → 开始解题。
 
@@ -285,15 +286,16 @@ python main.py
 3. **开始解题** — 在「题库」选择题目与语言 → 点击「解题」自动生成并在 PTA 在线调试 → 通过后「提交到 PTA」；在「记录」查看判题历史与统计。
 
 <details>
-<summary><b>打包为 Windows 单文件 exe</b></summary>
+<summary><b>打包为 Windows 目录版（one-folder，Qt WebEngine 更稳定）</b></summary>
 
 ```powershell
-pip install pyinstaller
-pyinstaller --noconfirm --clean --windowed --onefile --name "PTA-AI-Resolver" `
+pip install -r requirements.txt
+pyinstaller --noconfirm --clean --windowed --onedir --name "PTA-AI-Resolver" `
   --icon "app/resources/app.ico" --add-data "app/resources/app.png;app/resources" `
   --add-data "app/resources/fonts;app/resources/fonts" `
   --collect-all PyQt6 --collect-all qfluentwidgets `
   --hidden-import PyQt6.QtWebEngineWidgets --hidden-import PyQt6.QtWebEngineCore main.py
+python tools/verify_bundle.py dist/PTA-AI-Resolver
 ```
 
 </details>
@@ -323,12 +325,13 @@ app/
 │   │                         # code_editor · statement_view · judge_panel · login_dialog
 │   └── theme/                # tokens · fonts · theme_manager · native
 ├── core/
-│   ├── pta/                  # client · runner · sync · session · login · compilers · models
+│   ├── pta/                  # client · rate_limit · runner · sync · session · login · custom_samples · compilers · models
 │   ├── solver/               # provider · prompts · loop
 │   └── coordinator.py · task_queue.py · tasks.py · sync_worker.py · events.py
 ├── infra/                    # config · db · secure_store · logger · errors
 └── resources/                # app.ico · app.png · fonts/HarmonyOS_Sans_SC_*
-tests/                        # 58 项 pytest（协议 / 解题 / 同步 / UI / 版本）
+tests/                        # 75 项 pytest（协议 / 限频 / 解题 / 同步 / UI / 版本 / v0.4.0 回归）
+tools/                        # build_icons · verify_bundle
 docs/                         # 架构 · 协议 · 使用指南 · 开发指南 · 效果图 · 截图
 ```
 
@@ -336,9 +339,10 @@ docs/                         # 架构 · 协议 · 使用指南 · 开发指南
 
 ## 测试与交付
 
-- **单元测试**：`python -m pytest -q` 运行 58 项测试；`tests/conftest.py` 将数据目录与数据库重定向到临时目录，测试不接触真实账号数据。
+- **单元测试**：`python -m pytest -q` 运行 75 项测试；`python -m ruff check app tests tools` 零告警；`tests/conftest.py` 通过 `PTA_RESOLVER_DATA_DIR` 与重定向将数据目录、数据库和日志全部隔离到临时目录，测试不接触真实账号数据。
 - **实机验证**：真实窗口逐页截图，覆盖亮暗主题、新手引导、空态、Toast、确认框、异常框与标题栏按钮单击 / 最大化 / 最小化 / 关闭。
-- **持续交付**：推送 `v*` 标签触发 GitHub Actions：校验 tag 与 `app/__init__.py` 的 `__version__` 一致 → 安装依赖 → 运行测试 → PyInstaller 单文件构建（含字体）→ 打包 zip → 发布 GitHub Release。
+- **持续集成**：push 到主分支或 PR 自动运行 `pytest` 与 `ruff check`。
+- **持续交付**：推送 `v*` 标签触发 GitHub Actions：校验 tag 与 `app/__init__.py` 的 `__version__` 一致 → 安装依赖 → 运行测试 → PyInstaller one-folder 构建（含字体与 Qt WebEngine 资源）→ `tools/verify_bundle.py` 资源完整性校验 → 打包 zip → 发布 GitHub Release。
 - **版本单一来源**：`app/__init__.py` 的 `__version__` 同时驱动顶栏品牌、新手引导卡片与 `pyproject.toml` 动态版本，发版只需改一处。
 
 ---

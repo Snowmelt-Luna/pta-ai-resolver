@@ -9,11 +9,12 @@ from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices, QFont, QImage
 from PyQt6.QtWidgets import QFrame, QSizePolicy, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget
 
-from app.core.pta.image_cache import ensure_cached, resolve_url
+from app.core.pta.image_cache import ensure_cached, is_cached, resolve_url
+from app.core.pta.image_refs import extract_image_urls
 from app.core.pta.models import Problem
+from app.core.tasks import run_async
 from app.ui.theme.tokens import (
     FONT_MONO_STACK,
-    FONT_STACK,
     FONT_UI,
     RADIUS_LG,
     palette,
@@ -36,12 +37,13 @@ _BULLET_RE = re.compile(r"^[ \t]*[-*][ \t]+")
 _BLOCK = "\x01{}\x01"
 _INLINE = "\x02{}\x02"
 _BLOCK_LINE_RE = re.compile(r"^\x01(\d+)\x01$")
+_BLOCK_TOKEN_RE = re.compile(r"\x01(\d+)\x01")
 _INLINE_TOKEN_RE = re.compile(r"\x02(\d+)\x02")
 
 
 def _image_block(alt: str, ref: str, pal) -> str:
     url = resolve_url(ref)
-    path = ensure_cached(url)
+    path = is_cached(url)
     if path is None:
         return (
             f'<span style="color:{pal.text_tertiary};">[图片：{html.escape(alt or ref)}]</span>'
@@ -128,6 +130,7 @@ def render_markdown(content: str, pal=None) -> str:
         if not paragraph:
             return
         body = "<br/>".join(paragraph)
+        body = _BLOCK_TOKEN_RE.sub(lambda m: blocks[int(m.group(1))], body)
         out.append(
             f'<p style="margin:0 0 10px; font-size:13px; line-height:1.75; '
             f'color:{pal.text};">{_restore_inline(body)}</p>'
@@ -191,6 +194,9 @@ class StatementView(QWidget):
         self.stack.setStyleSheet("QStackedWidget { background: transparent; border: none; }")
 
         self.browser = QTextBrowser(self.stack)
+        self._last_problem: Problem | None = None
+        self._last_status = ""
+        self._render_seq = 0
         self.browser.setFrameShape(QFrame.Shape.NoFrame)
         self.browser.setOpenLinks(False)
         self.browser.setOpenExternalLinks(False)
@@ -219,9 +225,25 @@ class StatementView(QWidget):
             QDesktopServices.openUrl(url)
 
     def show_problem(self, problem: Problem, status_text: str = "") -> None:
+        self._last_problem = problem
+        self._last_status = status_text
+        self._render_seq += 1
+        seq = self._render_seq
         self.browser.setHtml(render_problem_page(problem, status_text))
         self.browser.verticalScrollBar().setValue(0)
         self.stack.setCurrentWidget(self.browser)
+        urls = [url for url in extract_image_urls(problem.content) if is_cached(url) is None]
+        if urls:
+            run_async(
+                lambda: [ensure_cached(url) for url in urls[:6]],
+                on_done=lambda _result: self._on_images_ready(seq),
+            )
+
+    def _on_images_ready(self, seq: int) -> None:
+        problem = self._last_problem
+        if seq != self._render_seq or problem is None:
+            return
+        self.browser.setHtml(render_problem_page(problem, self._last_status))
 
     def show_message(self, title: str, hint: str = "", icon: str = "file",
                      action_text: str = "", on_action=None) -> None:

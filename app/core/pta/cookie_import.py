@@ -44,10 +44,16 @@ def read_webengine_cookies(profile_dir: Path) -> list[dict[str, str]]:
     if db_file is None:
         return []
 
-    snapshot = Path(tempfile.gettempdir()) / f"pta_cookie_snapshot_{os.getpid()}.db"
+    fd, raw_name = tempfile.mkstemp(prefix="pta_cookie_snapshot_", suffix=".db")
+    os.close(fd)
+    snapshot = Path(raw_name)
     try:
-        shutil.copy2(db_file, snapshot)
-        conn = sqlite3.connect(snapshot)
+        # Copy WAL/SHM alongside the main DB so uncheckpointed cookies are visible.
+        for suffix in ("", "-wal", "-shm"):
+            src = Path(str(db_file) + suffix)
+            if src.is_file():
+                shutil.copy2(src, str(snapshot) + suffix)
+        conn = sqlite3.connect(snapshot, timeout=5.0)
         try:
             rows = conn.execute(
                 "SELECT host_key, name, value, encrypted_value, path FROM cookies "
@@ -59,7 +65,8 @@ def read_webengine_cookies(profile_dir: Path) -> list[dict[str, str]]:
         logger.warning("读取 WebEngine Cookie 库失败: %s", exc)
         return []
     finally:
-        snapshot.unlink(missing_ok=True)
+        for suffix in ("", "-wal", "-shm"):
+            Path(str(snapshot) + suffix).unlink(missing_ok=True)
 
     records: list[dict[str, str]] = []
     for host_key, name, value, encrypted, path in rows:

@@ -8,13 +8,14 @@ databases by rebuilding tables whose shape changed.
 from __future__ import annotations
 
 import sqlite3
+import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
 
 from app.infra.config import data_dir
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS problem_sets (
@@ -110,6 +111,16 @@ CREATE TABLE IF NOT EXISTS drafts (
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS custom_samples (
+    problem_id TEXT NOT NULL,
+    seq INTEGER NOT NULL DEFAULT 0,
+    input TEXT NOT NULL DEFAULT '',
+    output TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (problem_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_custom_samples_problem ON custom_samples(problem_id, seq);
+
 CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL DEFAULT ''
@@ -134,7 +145,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     version = 0
     if has_kv:
         row = conn.execute("SELECT value FROM kv WHERE key='schema_version'").fetchone()
-        version = int(row[0]) if row else 0
+        try:
+            version = int(row[0]) if row else 0
+        except (TypeError, ValueError):
+            version = 0
     if version >= SCHEMA_VERSION:
         return
 
@@ -156,24 +170,43 @@ def _migrate(conn: sqlite3.Connection) -> None:
     )
 
 
+_SCHEMA_LOCK = threading.Lock()
+_SCHEMA_READY: set[str] = set()
+
+
 def init_db(path: Path | None = None) -> Path:
     target = path or db_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(target) as conn:
+    with sqlite3.connect(target, timeout=15.0) as conn:
+        # WAL + busy_timeout are configured once at initialisation; setting them
+        # on every connection needlessly acquires a write lock.
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=15000")
+        conn.execute("PRAGMA synchronous=NORMAL")
         _migrate(conn)
         conn.executescript(SCHEMA)
     return target
 
 
+def _ensure_schema(path: Path) -> None:
+    key = str(path.resolve())
+    if key in _SCHEMA_READY:
+        return
+    with _SCHEMA_LOCK:
+        if key in _SCHEMA_READY:
+            return
+        init_db(path)
+        _SCHEMA_READY.add(key)
+
+
 @contextmanager
 def connect(path: Path | None = None) -> Iterator[sqlite3.Connection]:
-    conn = sqlite3.connect(path or db_path())
+    target = path or db_path()
+    _ensure_schema(target)
+    conn = sqlite3.connect(target, timeout=15.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    # Migrate before applying SCHEMA: obsolete tables must be dropped first so
-    # indexes over dropped columns do not fail.
-    _migrate(conn)
-    conn.executescript(SCHEMA)
+    conn.execute("PRAGMA busy_timeout=15000")
+    conn.execute("PRAGMA synchronous=NORMAL")
     try:
         yield conn
         conn.commit()

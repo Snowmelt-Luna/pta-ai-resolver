@@ -34,6 +34,12 @@ def local_path(url: str) -> Path:
     return cache_dir() / digest
 
 
+def is_cached(url: str) -> Path | None:
+    """Return the cached path without performing any network I/O."""
+    target = local_path(url)
+    return target if target.is_file() and target.stat().st_size > 0 else None
+
+
 def ensure_cached(url: str, timeout: float = 5.0) -> Path | None:
     """Return a local file for the image, downloading it on first use."""
     target = local_path(url)

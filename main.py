@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -15,6 +16,7 @@ from app.infra.errors import install_exception_hooks
 from app.infra.logger import logger
 from app.ui.main_window import MainWindow
 from app.ui.theme.fonts import app_font, load_ui_fonts
+from app.ui.widgets.components import refresh_font_stack
 from app.ui.widgets.message_box import show_fatal_error
 
 
@@ -24,13 +26,36 @@ def resource_path(name: str) -> Path:
     return base / "app" / "resources" / name
 
 
+def _configure_frozen_qt() -> None:
+    """Point Qt WebEngine at bundled resources for one-folder Windows builds."""
+    if not getattr(sys, "frozen", False):
+        return
+    base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    roots = [base / "PyQt6" / "Qt6", base / "Qt6", base]
+    qt = next((candidate for candidate in roots if (candidate / "bin").is_dir()), roots[0])
+    candidates = {
+        "QT_PLUGIN_PATH": qt,
+        "QT_QPA_PLATFORM_PLUGIN_PATH": qt / "plugins" / "platforms",
+        "QTWEBENGINEPROCESS_PATH": qt / "bin" / "QtWebEngineProcess.exe",
+        "QTWEBENGINE_RESOURCES_PATH": qt / "resources",
+        "QTWEBENGINE_LOCALES_PATH": qt / "translations" / "qtwebengine_locales",
+    }
+    for key, path in candidates.items():
+        if path.exists():
+            os.environ.setdefault(key, str(path))
+        elif key.startswith("QTWEBENGINE"):
+            logger.warning("打包资源缺失 %s: %s", key, path)
+
+
 def main() -> int:
+    _configure_frozen_qt()
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
     app = QApplication(sys.argv)
     load_ui_fonts()
+    refresh_font_stack()
     app.setFont(app_font(10))
     app.setApplicationName("PTA AI Resolver")
     app.setApplicationVersion(__version__)

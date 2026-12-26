@@ -13,7 +13,8 @@ APP_DIR_NAME = "PTA AI Resolver"
 
 
 def data_dir() -> Path:
-    base = os.environ.get("LOCALAPPDATA")
+    override = os.environ.get("PTA_RESOLVER_DATA_DIR")
+    base = override or os.environ.get("LOCALAPPDATA")
     root = Path(base) if base else Path.home() / "AppData" / "Local"
     path = root / APP_DIR_NAME
     path.mkdir(parents=True, exist_ok=True)
@@ -51,6 +52,14 @@ class ApiSettings(BaseModel):
     model: str = API_PRESETS["DeepSeek"]["model"]
     timeout_sec: float = Field(default=60.0, gt=0, le=600)
 
+    @field_validator("base_url")
+    @classmethod
+    def _check_base_url(cls, value: str) -> str:
+        text = (value or "").strip()
+        if text and not text.startswith(("https://", "http://")):
+            raise ValueError("Base URL 必须以 https:// 或 http:// 开头")
+        return text
+
 
 class PtaSettings(BaseModel):
     base_url: str = "https://pintia.cn"
@@ -74,6 +83,10 @@ class AutomationSettings(BaseModel):
     mode: Literal["semi", "auto"] = "semi"
     auto_submit_practice: bool = False
     exam_confirm_required: bool = True
+    # Opt-in external side effects: both default to False so nothing changes online silently.
+    auto_write_objective: bool = False
+    auto_submit_programming: bool = False
+    custom_samples: bool = True
 
 
 class Settings(BaseModel):

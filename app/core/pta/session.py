@@ -77,7 +77,9 @@ class SessionKeeper(QObject):
         if persist:
             self.secrets.set(COOKIE_RECORDS_SECRET_KEY, json.dumps(self.cookie_records, ensure_ascii=False))
             self.secrets.set(COOKIES_SECRET_KEY, json.dumps(self.cookies, ensure_ascii=False))
-        logger.info("会话 Cookie 已更新（%d 项，含域信息）", len(self.cookie_records))
+            logger.info("会话 Cookie 已更新（%d 项，含域信息）", len(self.cookie_records))
+        else:
+            logger.debug("工作会话 Cookie 已装载（%d 项）", len(self.cookie_records))
 
     def set_cookies(self, cookies: dict[str, str], persist: bool = True) -> None:
         records = [
@@ -135,7 +137,7 @@ class SessionKeeper(QObject):
         try:
             resp = self.client.get(
                 "/api/problem-sets",
-                params={"filter": "", "limit": 1, "order_by": "END_AT", "asc": "true"},
+                params={"filter": "{}", "limit": 1, "order_by": "END_AT", "asc": "true"},
             )
         except httpx.HTTPError as exc:
             logger.warning("主域接口探测失败: %s", exc)
@@ -154,9 +156,12 @@ class SessionKeeper(QObject):
             payload: Any = resp.json()
         except ValueError:
             return False
-        if isinstance(payload, dict) and str(payload.get("error", {}).get("code") or "") in NOT_LOGGED_IN_CODES:
+        if not isinstance(payload, dict):
             return False
-        return isinstance(payload, dict)
+        err = payload.get("error")
+        err_code = str(err.get("code") or "") if isinstance(err, dict) else ""
+        code = str(payload.get("code") or payload.get("errorCode") or "")
+        return err_code not in NOT_LOGGED_IN_CODES and code not in NOT_LOGGED_IN_CODES
 
     @staticmethod
     def _is_authenticated_payload(resp: httpx.Response) -> bool:
@@ -165,6 +170,10 @@ class SessionKeeper(QObject):
         except ValueError:
             return False
         if isinstance(payload, dict):
+            err = payload.get("error")
+            err_code = str(err.get("code") or "") if isinstance(err, dict) else ""
+            if err_code in NOT_LOGGED_IN_CODES:
+                return False
             code = str(payload.get("code") or payload.get("errorCode") or "")
             if code in NOT_LOGGED_IN_CODES:
                 return False

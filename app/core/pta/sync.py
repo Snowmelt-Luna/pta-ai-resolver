@@ -8,11 +8,13 @@ derived from a local submission table.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from app.core.pta.client import PtaClient, ProblemStore
+from app.core.pta.client import ProblemStore, PtaClient, PtaError
 from app.core.pta.compilers import sort_codes
-from app.core.pta.models import Problem, ProblemSet, ProblemType
+from app.core.pta.models import Problem, ProblemSet
+from app.core.pta.rate_limit import global_limiter
 from app.infra.db import connect
 from app.infra.logger import logger
 
@@ -46,6 +48,61 @@ class SyncReport:
     statuses: int = 0
     submissions: int = 0
     errors: list[str] = field(default_factory=list)
+    failed_sets: list[dict[str, str]] = field(default_factory=list)
+
+
+def record_failure(report: SyncReport, item: ProblemSet, stage: str, exc: Exception) -> None:
+    """Record one set-level failure without aborting the whole sync."""
+    message = str(exc)
+    logger.warning("同步题目集 %s %s失败: %s", item.id, stage, message)
+    report.errors.append(f"{item.title}: {message}")
+    report.failed_sets.append({"id": item.id, "title": item.title, "stage": stage, "reason": message})
+
+
+def sync_one_set(
+    client: PtaClient,
+    item: ProblemSet,
+    user_id: str,
+    report: SyncReport,
+    fetch_problems: bool,
+    progress: Callable[[str], None] | None = None,
+) -> None:
+    """Sync problems/statuses and my submissions for one set, with a 429 cooldown retry."""
+    name = (item.title or item.id)[:18]
+
+    def _attempt(stage: str, fn: Callable[[], int]) -> int:
+        try:
+            return fn()
+        except PtaError as exc:
+            if exc.code == "RATE_LIMITED":
+                cooldown = min(global_limiter().cooldown_remaining() + 0.5, 20.0)
+                if cooldown > 0:
+                    if progress:
+                        progress(f"限频冷却 {cooldown:.0f}s · {name}")
+                    import time
+                    time.sleep(cooldown)
+                try:
+                    return fn()
+                except Exception as retry_exc:  # noqa: BLE001
+                    record_failure(report, item, stage, retry_exc)
+                    return 0
+            record_failure(report, item, stage, exc)
+            return 0
+        except Exception as exc:  # noqa: BLE001
+            record_failure(report, item, stage, exc)
+            return 0
+
+    if fetch_problems:
+        if progress:
+            progress(f"同步题目集：{name}")
+        report.problems += _attempt("题目", lambda: len(sync_problems(client, item.id)))
+        report.statuses += sum(1 for p in ProblemStore.load_problems(item.id) if p.problem_status)
+    else:
+        report.statuses += _attempt("状态", lambda: refresh_statuses(client, item.id))
+    if user_id:
+        report.submissions += _attempt(
+            "提交记录", lambda: sync_submissions(client, item.id, user_id)
+        )
 
 
 def sync_problem_sets(client: PtaClient) -> list[ProblemSet]:
@@ -154,19 +211,7 @@ def sync_all(client: PtaClient, fetch_problems: bool = True) -> SyncReport:
     sets = sync_problem_sets(client)
     report.sets = len(sets)
     for item in sets:
-        if fetch_problems:
-            try:
-                problems = sync_problems(client, item.id)
-                report.problems += len(problems)
-                report.statuses += sum(1 for p in problems if p.problem_status)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("同步题目集 %s 题目失败: %s", item.id, exc)
-                report.errors.append(f"{item.title}: {exc}")
-        if user_id:
-            try:
-                report.submissions += sync_submissions(client, item.id, user_id)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("同步题目集 %s 提交记录失败: %s", item.id, exc)
+        sync_one_set(client, item, user_id, report, fetch_problems)
     return report
 
 
@@ -212,6 +257,7 @@ def filter_problems(
     problems: list[Problem],
     key: str = "all",
     keyword: str = "",
+    draft_ids: set[str] | None = None,
 ) -> list[Problem]:
     """Filter by platform status; keys mirror the UI chips."""
     needle = keyword.strip().lower()
@@ -228,6 +274,8 @@ def filter_problems(
             continue
         if key == "starred" and not problem.starred:
             continue
+        if key == "drafts" and problem.id not in (draft_ids or set()):
+            continue
         result.append(problem)
     return result
 
@@ -237,5 +285,6 @@ FILTERS: list[tuple[str, str]] = [
     ("unanswered", "未作答"),
     ("wrong", "未通过"),
     ("accepted", "已通过"),
+    ("drafts", "有草稿"),
     ("starred", "已收藏"),
 ]

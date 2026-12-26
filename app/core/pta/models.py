@@ -7,13 +7,13 @@ without a second translation step.
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 
-class ProblemType(str, Enum):
+class ProblemType(StrEnum):
     TRUE_OR_FALSE = "TRUE_OR_FALSE"
     MULTIPLE_CHOICE = "MULTIPLE_CHOICE"
     MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER = "MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER"
@@ -175,6 +175,7 @@ class JudgeResult(BaseModel):
     cases: list[JudgeCase] = Field(default_factory=list)
     public_cases: dict[str, bool] = Field(default_factory=dict)
     raw: dict[str, Any] = Field(default_factory=dict)
+    timed_out: bool = False
 
     @property
     def is_final(self) -> bool:

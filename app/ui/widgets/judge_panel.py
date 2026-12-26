@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import (
     QFrame,
@@ -22,6 +22,7 @@ from app.core.solver.loop import SolveResult
 from app.ui.theme.tokens import RADIUS_LG, RADIUS_MD, RADIUS_SM, palette, scrollbar_qss
 from app.ui.widgets.components import (
     EmptyState,
+    FlatButton,
     MonoBlock,
     StatusPill,
     refresh_children,
@@ -173,12 +174,21 @@ def view_from_judge(result: JudgeResult, full_score: float | None = None) -> Jud
 
 
 _SOLVE_VIEW: dict[str, tuple[str, str, str]] = {
-    "AC": ("ok", "已通过", "样例全部通过"),
-    "UNVERIFIED": ("warn", "未验证", "题面无样例"),
+    "AC": ("ok", "样例通过", "样例全部通过（未提交）"),
+    "AC_SUBMITTED": ("ok", "已提交", "已提交到 PTA，等待判题"),
+    "ACCEPTED": ("ok", "已通过", "PTA 全部评测通过"),
+    "UNVERIFIED": ("warn", "未验证", "题面无样例，未做在线验证"),
     "SAMPLE_FAILED": ("bad", "未通过", "样例未通过"),
     "COMPILE_ERROR": ("bad", "未通过", "编译错误"),
     "PROVIDER_ERROR": ("bad", "已中断", "模型调用失败"),
-    "GENERATED": ("ok", "已生成", "代码已生成"),
+    "BAD_FORMAT": ("bad", "格式错误", "模型输出格式异常"),
+    "GENERATED": ("ok", "已生成", "答案已生成（未写入）"),
+    "OBJECTIVE_SAVED": ("ok", "已写入", "客观题答案已写入 PTA"),
+    "OBJECTIVE_WRITE_FAILED": ("bad", "写入失败", "客观题答案写入 PTA 失败"),
+    "SUBMIT_FAILED": ("bad", "提交失败", "自动提交到 PTA 失败"),
+    "TIMEOUT": ("warn", "超时", "等待在线调试超时"),
+    "ENV_ERROR": ("bad", "错误", "请求失败"),
+    "INTERNAL_ERROR": ("bad", "错误", "任务内部错误"),
     "CANCELLED": ("neutral", "已取消", "任务已取消"),
     "UNSUPPORTED": ("warn", "不支持", "该题型暂不支持"),
 }
@@ -213,7 +223,7 @@ def view_from_solve(result: SolveResult) -> JudgeView:
     if result.attempts:
         meta.append(f"{result.attempts} 轮")
     compile_log = result.compile_log or ""
-    title_text = f"{title} · PTA 在线调试" if kind == "ok" else title
+    title_text = f"{title} · PTA 在线调试" if status == "AC" else title
     return JudgeView(
         kind=kind, pill=pill, title=title_text, meta=" · ".join(meta),
         detail=result.detail if not cases and not compile_log else "",
@@ -368,6 +378,8 @@ class _FailureBlock(QFrame):
 
 
 class JudgePanel(QFrame):
+    repair_requested = pyqtSignal(str)  # concatenated failure feedback
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -472,6 +484,16 @@ class JudgePanel(QFrame):
             self._section("标准输出", view.stdout)
         if view.stderr:
             self._section("标准错误", view.stderr, palette().danger)
+        if view.failing:
+            feedback = "\n".join(
+                f"{c.name} [{c.text}]"
+                + (f" 期望={c.expected!r} 实际={c.actual!r}" if c.expected or c.actual else "")
+                + (f" 错误={c.detail}" if c.detail else "")
+                for c in view.failing
+            ).strip()
+            repair = FlatButton("按此反馈修复代码", "secondary", self.items, small=True)
+            repair.clicked.connect(lambda _=False, text=feedback: self.repair_requested.emit(text))
+            self.items_layout.addWidget(repair)
         self.items_layout.addStretch(1)
 
     # ----------------------------------------------------------------- theme

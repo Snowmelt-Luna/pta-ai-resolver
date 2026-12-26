@@ -29,7 +29,9 @@
 │  events.py        EventBus（status/progress/session/logout）     │
 ├────────────────────────────────────────────────────────────────┤
 │ 领域层 app/core                                                 │
-│  pta/client.py    PtaClient（限频 + 429 重试）· ProblemStore     │
+│  pta/client.py    PtaClient（进程级限频 + 全局 429 冷却）· ProblemStore
+│  pta/rate_limit.py 全局节流与 429 冷却窗口（Retry-After + 抖动退避）
+│  pta/custom_samples.py 用户自定义样例与草稿清理
 │  pta/runner.py    PtaRunner：在线调试 / 正式提交 / 判题轮询      │
 │  pta/sync.py      同步与进度聚合（SetProgress / filter_problems）│
 │  pta/session.py   SessionKeeper：Cookie + 双重判活              │
@@ -65,7 +67,7 @@
 | `app/ui/window_geometry.py` | `logical_default_size()` / `default_window_size()` / `centered_position()`：默认窗口 1920×1080 物理像素，按屏幕 DPR 换算为逻辑尺寸，再夹取到可用区并居中 |
 | `app/infra/errors.py` | `install_exception_hooks()` 接管 `sys.excepthook` 与 `threading.excepthook`，Qt 信号回 UI 线程；`report_exception()` 供后台回调使用 |
 | `app/core/pta/runner.py` | `debug()`（`customTestData` + `custom_test_data_submission=true`）、`submit()`、`submit_objective()`、判题轮询与落库 |
-| `app/core/pta/sync.py` | `sync_problem_sets / sync_problems / refresh_statuses / sync_submissions / sync_all`；`load_progress / load_all_progress / overall_progress / filter_problems` |
+| `app/core/pta/sync.py` | `sync_problem_sets / sync_problems / refresh_statuses / sync_submissions / sync_one_set / sync_all`；`SyncReport.failed_sets`；`load_progress / load_all_progress / overall_progress / filter_problems` |
 | `app/core/solver/loop.py` | `solve(exam_id, problem, compiler)`、`repair()`、`verify_code()`；每轮生成后 `debug_samples` 全部样例，失败用 `format_debug_feedback` 回灌 |
 | `app/core/coordinator.py` | 单个任务：建独立 `SessionKeeper + PtaClient + PtaRunner + SolverLoop`；队列状态与 UI 信号 |
 
@@ -98,9 +100,10 @@ SQLite problems.problem_status  ──▶  load_all_progress()  ──▶  工�
 | `submissions` | 我的提交（官方历史 + 本地提交），`detail_json` 保存判题用例 |
 | `debug_runs` | 在线调试记录 |
 | `drafts` | 每题草稿代码与编译器（自动保存） |
-| `kv` | 迁移版本等键值 |
+| `custom_samples` | 用户自定义样例（输入 / 期望输出），纳入解题在线调试验证 |
+| `kv` | 迁移版本、上次浏览题目集与题目断点 |
 
-`connect()` 幂等建表；版本号升级会自动重建结构变化的旧表。
+`connect()` 轻量连接（`busy_timeout=15000` + `synchronous=NORMAL`），建表与迁移只在首次初始化时执行一次；版本号升级会自动重建结构变化的旧表。测试通过 `PTA_RESOLVER_DATA_DIR` 将数据目录、数据库与日志全部隔离到临时目录。
 
 ## 7. 界面架构
 
@@ -123,3 +126,6 @@ SQLite problems.problem_status  ──▶  load_all_progress()  ──▶  工�
 | `permission` 不作提交门禁 | 实测普通课程题集 `permission=47` 仍可正常提交，只有 `status == "END"` / `exam_ended` 视为只读 |
 | 平台历史记录无失败明细 | 官方提交历史只回状态与得分；带用例明细的只有本工具提交与在线调试结果 |
 | 不提供交卷入口 | `end_exam` 能力保留在后端，UI 不暴露，避免不可逆误操作 |
+| 外部写入默认关闭 | 客观题自动写入与样例通过后自动提交编程题均为设置项且默认关闭；批量提交需用户显式点击 |
+| 题面图片异步预缓存 | UI 线程只查本地缓存，缺图在后台下载后按渲染序号刷新，避免网络阻塞界面 |
+| 发布形态 one-folder | `--onedir` + `QTWEBENGINE*` 运行时路径引导 + `tools/verify_bundle.py` 资源自检，规避单文件临时解压目录的 WebEngine 子进程资源缺失 |

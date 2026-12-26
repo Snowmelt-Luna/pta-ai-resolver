@@ -241,9 +241,6 @@ class IconBadge(QWidget):
     def kind(self) -> str:
         return self._kind
 
-    def kind(self) -> str:
-        return self._kind
-
     def set_tone(self, tone: str) -> None:
         self._tone = tone
         self.update()

@@ -7,14 +7,14 @@ import math
 import sqlite3
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PyQt6.QtGui import QColor, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
 from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
-    QSizePolicy,
     QSplitter,
     QVBoxLayout,
     QWidget,
@@ -25,10 +25,16 @@ from app.core.events import bus
 from app.core.pta.client import ProblemStore
 from app.core.pta.compilers import (
     DEFAULT_COMPILER,
-    label as compiler_label,
     normalize,
     pick_default,
     sort_codes,
+)
+from app.core.pta.compilers import label as compiler_label
+from app.core.pta.custom_samples import (
+    clear_accepted_drafts,
+    draft_problem_ids,
+    load_custom_samples,
+    save_custom_sample,
 )
 from app.core.pta.models import CompileResult, JudgeCase, JudgeResult, Problem, ProblemSet
 from app.core.pta.runner import DebugOutcome, PtaRunner
@@ -36,7 +42,7 @@ from app.core.pta.sync import FILTERS, filter_problems, load_progress
 from app.core.solver.loop import SolveResult
 from app.core.tasks import run_async
 from app.infra.config import Settings
-from app.infra.db import connect
+from app.infra.db import connect, get_kv, set_kv
 from app.infra.logger import logger
 from app.ui.theme.theme_manager import theme_signals
 from app.ui.theme.tokens import FONT_MONO, RADIUS_LG, RADIUS_MD, palette, scrollbar_qss
@@ -54,7 +60,6 @@ from app.ui.widgets.components import (
     style_label,
 )
 from app.ui.widgets.flow_layout import FlowLayout
-from app.ui.widgets.message_box import MessageBox
 from app.ui.widgets.judge_panel import (
     JudgePanel,
     JudgeView,
@@ -62,6 +67,7 @@ from app.ui.widgets.judge_panel import (
     view_from_judge,
     view_from_solve,
 )
+from app.ui.widgets.message_box import MessageBox
 from app.ui.widgets.statement_view import StatementView
 from app.ui.widgets.toast import toast
 
@@ -156,7 +162,7 @@ class ProblemRow(QWidget):
     star_toggled = pyqtSignal(str)
 
     def __init__(self, problem: Problem, selected: bool = False, checked: bool = False,
-                 parent: QWidget | None = None) -> None:
+                 has_draft: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.problem = problem
         self._selected = selected
@@ -190,11 +196,15 @@ class ProblemRow(QWidget):
         texts.addStretch(1)
 
         self.score_label = QLabel(f"{problem.score:g}" if problem.score else "", self)
+        self.draft_label = QLabel("稿", self)
+        self.draft_label.setToolTip("有本地代码草稿")
+        self.draft_label.setVisible(has_draft)
         self.star = _GlyphButton("star", bool(problem.starred), 18, self)
         self.star.clicked.connect(lambda: self.star_toggled.emit(self.problem.id))
 
         layout.addWidget(self.checkbox)
         layout.addLayout(texts, 1)
+        layout.addWidget(self.draft_label)
         layout.addWidget(self.score_label)
         layout.addWidget(self.star)
         self.apply_theme()
@@ -212,6 +222,9 @@ class ProblemRow(QWidget):
     def set_starred(self, value: bool) -> None:
         self.problem.starred = value
         self.star.set_active(value)
+
+    def set_draft(self, value: bool) -> None:
+        self.draft_label.setVisible(value)
 
     def _on_check(self) -> None:
         self._checked = not self._checked
@@ -259,6 +272,7 @@ class ProblemRow(QWidget):
         )
         style_label(self.title_label, color=pal.text, size=13, weight=600)
         style_label(self.score_label, color=pal.text_secondary, size=12)
+        style_label(self.draft_label, color=pal.accent, size=10, weight=700)
         status_map = {
             "PROBLEM_ACCEPTED": ("已通过", pal.success),
             "PROBLEM_WRONG_ANSWER": ("未通过", pal.danger),
@@ -282,8 +296,9 @@ class StdinDialog(QDialog):
     def __init__(self, problem: Problem, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._problem = problem
+        self._custom = load_custom_samples(problem.id)
         self.setWindowTitle("在线调试")
-        self.resize(500, 440)
+        self.resize(540, 480)
         pal = palette()
         self.setStyleSheet(f"QDialog {{ background: {pal.surface}; }}")
 
@@ -300,20 +315,29 @@ class StdinDialog(QDialog):
         layout.addWidget(title)
         layout.addWidget(hint)
 
-        if problem.samples:
-            sample_row = QHBoxLayout()
-            sample_row.setSpacing(6)
-            sample_label = QLabel("使用样例：", self)
-            style_label(sample_label, color=pal.text_tertiary, size=12)
-            sample_row.addWidget(sample_label)
-            for index, sample in enumerate(problem.samples[:4]):
-                button = FlatButton(f"样例 {index + 1}", "secondary", self, small=True)
-                button.clicked.connect(
-                    lambda _=False, s=sample: self.editor.setPlainText(s.input)
-                )
-                sample_row.addWidget(button)
-            sample_row.addStretch(1)
-            layout.addLayout(sample_row)
+        sample_row = QHBoxLayout()
+        sample_row.setSpacing(6)
+        sample_label = QLabel("使用样例：", self)
+        style_label(sample_label, color=pal.text_tertiary, size=12)
+        sample_row.addWidget(sample_label)
+        for index, sample in enumerate(problem.samples[:4]):
+            button = FlatButton(f"样例 {index + 1}", "secondary", self, small=True)
+            button.clicked.connect(
+                lambda _=False, s=sample: self._apply_sample(s.input, s.output)
+            )
+            sample_row.addWidget(button)
+        for index, sample in enumerate(self._custom[:4]):
+            button = FlatButton(f"自定义 {index + 1}", "secondary", self, small=True)
+            button.clicked.connect(
+                lambda _=False, s=sample: self._apply_sample(s.input, s.output)
+            )
+            sample_row.addWidget(button)
+        if not problem.samples and not self._custom:
+            no_sample = QLabel("本题无样例，可手动输入并保存为自定义样例", self)
+            style_label(no_sample, color=pal.warning, size=12)
+            sample_row.addWidget(no_sample)
+        sample_row.addStretch(1)
+        layout.addLayout(sample_row)
 
         self.editor = QPlainTextEdit(self)
         self.editor.setFont(self._mono_font())
@@ -323,9 +347,24 @@ class StdinDialog(QDialog):
             + scrollbar_qss()
         )
         self.editor.setPlaceholderText("输入（stdin）")
-        if problem.samples:
-            self.editor.setPlainText(problem.samples[0].input)
         layout.addWidget(self.editor, 1)
+
+        expected_row = QHBoxLayout()
+        expected_row.setSpacing(8)
+        expected_label = QLabel("期望输出：", self)
+        style_label(expected_label, color=pal.text_tertiary, size=12)
+        self.expected_edit = QLineEdit(self)
+        self.expected_edit.setPlaceholderText("可选，用于与实际输出对比")
+        self.expected_edit.setStyleSheet(
+            f"QLineEdit {{ background: {pal.code_bg}; color: {pal.text}; "
+            f"border: 1px solid {pal.code_border}; border-radius: {RADIUS_MD}px; padding: 6px 8px; }}"
+        )
+        save_sample = FlatButton("保存为样例", "ghost", self, small=True)
+        save_sample.clicked.connect(self._save_sample)
+        expected_row.addWidget(expected_label)
+        expected_row.addWidget(self.expected_edit, 1)
+        expected_row.addWidget(save_sample)
+        layout.addLayout(expected_row)
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
@@ -338,6 +377,23 @@ class StdinDialog(QDialog):
         buttons.addWidget(run)
         layout.addLayout(buttons)
 
+        first = problem.samples[0] if problem.samples else (self._custom[0] if self._custom else None)
+        if first is not None:
+            self._apply_sample(first.input, first.output)
+
+    def _apply_sample(self, stdin: str, expected: str) -> None:
+        self.editor.setPlainText(stdin)
+        self.expected_edit.setText(expected.strip())
+
+    def _save_sample(self) -> None:
+        stdin = self.editor.toPlainText().rstrip("\n")
+        if not stdin.strip():
+            self._toast_info("请输入内容", "标准输入不能为空")
+            return
+        save_custom_sample(self._problem.id, stdin, self.expected_edit.text().rstrip("\n"))
+        self._custom = load_custom_samples(self._problem.id)
+        self._toast_success("已保存样例", "后续「解题」与「在线调试」会自动包含该用例")
+
     @staticmethod
     def _mono_font():
         from PyQt6.QtGui import QFont
@@ -348,11 +404,25 @@ class StdinDialog(QDialog):
         return self.editor.toPlainText()
 
     def expected_text(self) -> str:
-        text = self.editor.toPlainText().strip()
-        for sample in self._problem.samples:
-            if sample.input.strip() == text:
+        text = self.expected_edit.text().strip()
+        if text:
+            return text
+        stdin = self.editor.toPlainText().strip()
+        for sample in list(self._problem.samples) + list(load_custom_samples(self._problem.id)):
+            if sample.input.strip() == stdin:
                 return sample.output.strip()
         return ""
+
+    def _toast(self, kind: str, title: str, content: str) -> None:
+        from app.ui.widgets.toast import toast
+
+        toast(self, kind, title, content)
+
+    def _toast_success(self, title: str, content: str) -> None:
+        self._toast("success", title, content)
+
+    def _toast_info(self, title: str, content: str) -> None:
+        self._toast("info", title, content)
 
 
 # ------------------------------------------------------------------ the page
@@ -379,11 +449,21 @@ class SolverPage(QWidget):
         self._keyword: str = ""
         self._rendered_key: tuple[str, str] | None = None
         self._async_ops = 0
+        self._draft_ids: set[str] = draft_problem_ids()
+        self._last_successful: list[str] = []
 
         self._draft_timer = QTimer(self)
         self._draft_timer.setSingleShot(True)
         self._draft_timer.setInterval(600)
         self._draft_timer.timeout.connect(self._flush_draft)
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(150)
+        self._search_timer.timeout.connect(self._after_filter_changed)
+        self._progress_timer = QTimer(self)
+        self._progress_timer.setSingleShot(True)
+        self._progress_timer.setInterval(250)
+        self._progress_timer.timeout.connect(self._do_progress_changed)
 
         self._build_ui()
         self._wire()
@@ -417,12 +497,16 @@ class SolverPage(QWidget):
         self.search_edit.setFixedWidth(210)
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.textChanged.connect(self._on_search)
-        self.refresh_button = FlatButton("刷新", "secondary", self.top)
+        self.refresh_button = FlatButton("更新题库", "secondary", self.top)
+        self.refresh_button.setToolTip("从 PTA 重新拉取全部题目（完整同步）")
         self.refresh_button.clicked.connect(self._refresh)
+        self.drafts_button = FlatButton("草稿", "ghost", self.top)
+        self.drafts_button.clicked.connect(self._open_drafts_menu)
         row1.addWidget(self.page_title)
         row1.addWidget(self.set_combo)
         row1.addStretch(1)
         row1.addWidget(self.search_edit)
+        row1.addWidget(self.drafts_button)
         row1.addWidget(self.refresh_button)
         tv.addLayout(row1)
 
@@ -477,12 +561,15 @@ class SolverPage(QWidget):
         bl.setSpacing(8)
         self.batch_selected = QLabel("已选 0 题", self.batch_bar)
         self.batch_solve = FlatButton("解题选中", "primary", self.batch_bar, small=True)
+        self.batch_submit = FlatButton("提交选中", "secondary", self.batch_bar, small=True)
         self.batch_clear = FlatButton("清除", "ghost", self.batch_bar, small=True)
         self.batch_solve.clicked.connect(self._solve)
+        self.batch_submit.clicked.connect(lambda: self._batch_submit())
         self.batch_clear.clicked.connect(self._clear_checked)
         bl.addWidget(self.batch_selected)
         bl.addStretch(1)
         bl.addWidget(self.batch_solve)
+        bl.addWidget(self.batch_submit)
         bl.addWidget(self.batch_clear)
         lv.addSpacing(8)
         lv.addWidget(self.batch_bar)
@@ -566,11 +653,15 @@ class SolverPage(QWidget):
         self.queue_prog.setFixedWidth(96)
         self.queue_items = QLabel("", self.queue_bar)
         self.queue_items.setTextFormat(Qt.TextFormat.RichText)
+        self.submit_success_button = FlatButton("提交本次成功", "secondary", self.queue_bar, small=True)
+        self.submit_success_button.clicked.connect(lambda: self._batch_submit(self._last_successful))
+        self.submit_success_button.setVisible(False)
         self.cancel_all_button = FlatButton("取消全部", "ghost", self.queue_bar, small=True)
         self.cancel_all_button.clicked.connect(self._on_cancel_all)
         ql.addWidget(self.queue_text)
         ql.addWidget(self.queue_prog)
         ql.addWidget(self.queue_items, 1)
+        ql.addWidget(self.submit_success_button)
         ql.addWidget(self.cancel_all_button)
         qw.addWidget(self.queue_bar)
         outer.addWidget(self.queue_wrap)
@@ -581,11 +672,63 @@ class SolverPage(QWidget):
         self.coordinator.task_done.connect(self._on_task_done)
         self.coordinator.batch_done.connect(self._on_batch_done)
         self.coordinator.queue.changed.connect(self._refresh_queue_bar)
+        self.judge_panel.repair_requested.connect(self._repair_from_feedback)
         self.splitter.splitterMoved.connect(lambda *_args: self._sync_chip_height())
         bus.problem_sets_loaded.connect(lambda _sets: self.reload_sets())
         bus.progress_changed.connect(self._on_progress_changed)
         bus.session_changed.connect(lambda _ok: self.reload_sets())
         theme_signals.changed.connect(self._apply_theme)
+        self._install_shortcuts()
+
+    def _install_shortcuts(self) -> None:
+        from PyQt6.QtCore import Qt as _Qt
+
+        bindings = (
+            ("Ctrl+K", lambda: (self.search_edit.setFocus(), self.search_edit.selectAll())),
+            ("Ctrl+Return", self._submit),
+            ("Ctrl+D", self._debug),
+            ("Ctrl+S", self._flush_draft),
+            ("Alt+Down", lambda: self._step_problem(1)),
+            ("Alt+Up", lambda: self._step_problem(-1)),
+            ("Esc", self._hide_queue_if_idle),
+        )
+        for sequence, callback in bindings:
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(_Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(callback)
+
+    def _step_problem(self, delta: int) -> None:
+        if not self._visible or self._current is None:
+            return
+        ids = [p.id for p in self._visible]
+        if self._current.id not in ids:
+            return
+        index = (ids.index(self._current.id) + delta) % len(ids)
+        self._select_problem(ids[index])
+
+    def _open_drafts_menu(self) -> None:
+        from PyQt6.QtWidgets import QMenu
+
+        self._draft_ids = draft_problem_ids()
+        menu = QMenu(self)
+        menu.addAction(f"只看有草稿（{len(self._draft_ids)} 题）", lambda: self._on_filter("drafts"))
+        menu.addSeparator()
+        menu.addAction("清理已通过题草稿", self._on_clear_accepted_drafts)
+        menu.exec(self.drafts_button.mapToGlobal(
+            self.drafts_button.rect().bottomLeft()
+        ))
+
+    def _on_clear_accepted_drafts(self) -> None:
+        if not MessageBox.confirm(
+            self, "清理已通过题草稿",
+            "将删除已在 PTA 通过的题目的本地代码草稿，未通过与未作答题目不受影响。",
+            confirm_text="清理草稿", cancel_text="取消",
+        ):
+            return
+        removed = clear_accepted_drafts()
+        self._draft_ids = draft_problem_ids()
+        self._apply_filter()
+        self._toast_success("已清理草稿", f"清理了 {removed} 份已通过题草稿")
 
     # ------------------------------------------------------------------- theme
     def _apply_theme(self) -> None:
@@ -639,8 +782,9 @@ class SolverPage(QWidget):
         self.set_combo.clear()
         for item in ordered:
             self.set_combo.addItem(item.title or item.id, userData=item.id)
+        saved = get_kv("last_set")
         target = current if any(item.id == current for item in ordered) else (
-            ordered[0].id if ordered else ""
+            saved if any(item.id == saved for item in ordered) else (ordered[0].id if ordered else "")
         )
         if target:
             index = self.set_combo.findData(target)
@@ -684,6 +828,7 @@ class SolverPage(QWidget):
             self._load_set(sid)
 
     def _load_set(self, set_id: str, keep: bool = False) -> None:
+        set_kv("last_set", set_id)
         self._problems = ProblemStore.load_problems(set_id)
         if not keep:
             self._checked.clear()
@@ -726,6 +871,12 @@ class SolverPage(QWidget):
             self._update_actions()
 
     def _default_problem(self) -> Problem | None:
+        sid = self._current_set_id()
+        remembered = get_kv(f"last_problem:{sid}") if sid else ""
+        if remembered:
+            hit = next((p for p in self._visible if p.id == remembered), None)
+            if hit is not None and hit.problem_status != "PROBLEM_ACCEPTED":
+                return hit
         for problem in self._visible:
             if problem.problem_status in ("PROBLEM_NO_ANSWER", "", "NO_PROBLEM_STATUS"):
                 return problem
@@ -765,7 +916,9 @@ class SolverPage(QWidget):
 
     # ------------------------------------------------------------- filtering
     def _apply_filter(self) -> None:
-        self._visible = filter_problems(self._problems, self._filter, self._keyword)
+        self._visible = filter_problems(
+            self._problems, self._filter, self._keyword, draft_ids=self._draft_ids
+        )
         self._rebuild_list()
 
     def _after_filter_changed(self) -> None:
@@ -808,7 +961,8 @@ class SolverPage(QWidget):
         current_id = self._current.id if self._current else ""
         for problem in self._visible:
             row = ProblemRow(
-                problem, selected=problem.id == current_id, checked=problem.id in self._checked
+                problem, selected=problem.id == current_id, checked=problem.id in self._checked,
+                has_draft=problem.id in self._draft_ids,
             )
             row.clicked.connect(self._select_problem)
             row.toggled.connect(self._on_row_toggled)
@@ -838,7 +992,7 @@ class SolverPage(QWidget):
 
     def _on_search(self, text: str) -> None:
         self._keyword = (text or "").strip()
-        self._after_filter_changed()
+        self._search_timer.start()
 
     def _reset_filters(self) -> None:
         self._filter = "all"
@@ -925,6 +1079,9 @@ class SolverPage(QWidget):
         if not force and self._current is not None and self._current.id == problem_id:
             return
         self._current = problem
+        sid = self._current_set_id()
+        if sid:
+            set_kv(f"last_problem:{sid}", problem_id)
         for other_id, row in self._rows.items():
             row.set_selected(other_id == problem_id)
         if problem.compiler:
@@ -1015,6 +1172,16 @@ class SolverPage(QWidget):
                 )
         except sqlite3.Error as exc:
             logger.debug("保存草稿失败: %s", exc)
+            return
+        if code.strip():
+            self._draft_ids.add(problem_id)
+        else:
+            self._draft_ids.discard(problem_id)
+        row = self._rows.get(problem_id)
+        if row is not None:
+            row.set_draft(problem_id in self._draft_ids)
+        if self._filter == "drafts":
+            self._apply_filter()
 
     def _on_editor_changed(self) -> None:
         self._draft_timer.start()
@@ -1043,6 +1210,8 @@ class SolverPage(QWidget):
         self.submit_button.setEnabled(bool(problem and has_code and can_submit and not busy))
         self.clear_button.setEnabled(bool(has_code) and not busy)
         self.batch_solve.setEnabled(bool(checked) and bool(exam_id) and not busy)
+        self.batch_submit.setEnabled(bool(checked) and can_submit and not busy)
+        self.submit_success_button.setEnabled(not busy)
 
     def _begin_op(self) -> None:
         self._async_ops += 1
@@ -1108,14 +1277,27 @@ class SolverPage(QWidget):
 
     def _on_batch_done(self, results: list[SolveResult]) -> None:
         ok = sum(1 for item in results if item.ok)
+        self._last_successful = [
+            item.problem_id for item in results if item.ok and item.code
+        ]
+        submitted = any(
+            item.status in ("ACCEPTED", "AC_SUBMITTED", "OBJECTIVE_SAVED") for item in results
+        )
+        unverified = results and all(item.status == "UNVERIFIED" for item in results)
         if len(results) > 1:
-            bus.status_changed.emit(f"批量解题完成：{ok}/{len(results)} 成功")
-            self._toast_success("批量解题完成", f"{ok}/{len(results)} 题通过样例验证")
+            status_text = f"批量解题完成：{ok}/{len(results)} 成功"
+            bus.status_changed.emit(status_text)
+            if unverified:
+                self._toast_warning("题面无样例", f"{len(results)} 题均未做在线验证，请手动调试或添加自定义样例")
+            else:
+                hint = "已自动提交到 PTA" if submitted else "样例验证通过，尚未提交；可点「提交本次成功」"
+                self._toast_success("批量解题完成", f"{ok}/{len(results)} 题通过 · {hint}")
         elif results:
             if results[0].ok:
-                bus.status_changed.emit("解题完成 · 样例全部通过")
+                bus.status_changed.emit(f"解题完成 · {results[0].status}")
             else:
                 bus.status_changed.emit("解题完成 · 未通过样例")
+        self._refresh_queue_bar()
         self._update_actions()
 
     # ----------------------------------------------------------------- submit
@@ -1123,6 +1305,12 @@ class SolverPage(QWidget):
         problem, exam_id = self._current, self._exam_id()
         code = self.editor.toPlainText().strip()
         if problem is None or not exam_id or not code:
+            return
+        if problem.problem_status == "PROBLEM_ACCEPTED" and not MessageBox.confirm(
+            self, "重新提交已通过题目",
+            f"{problem.label} {problem.title} 已通过，重新提交会新增一条判题记录。仍要继续吗？",
+            confirm_text="重新提交", cancel_text="取消",
+        ):
             return
         self._flush_draft()
         compiler = self._compiler
@@ -1171,6 +1359,97 @@ class SolverPage(QWidget):
                 self._toast_warning("未通过", f"{problem.label} {problem.title}".strip() + f" · {view.title}")
             bus.status_changed.emit(f"判题结果：{view.title}")
         self._update_actions()
+
+    # ---------------------------------------------------------- batch submit
+    def _batch_submit(self, target_ids: list[str] | None = None) -> None:
+        exam_id = self._exam_id()
+        if not exam_id:
+            self._toast_warning("无法提交", "缺少题目集考试 ID")
+            return
+        ids = list(target_ids if target_ids is not None else self._checked)
+        if not ids:
+            return
+        items: list[tuple[Problem, str, str]] = []
+        for pid in ids:
+            problem = next((p for p in self._problems if p.id == pid), None)
+            if problem is None or not problem.can_submit:
+                continue
+            code = self._codes.get(pid, "")
+            if not code.strip():
+                code, _draft_compiler = self._load_draft(pid)
+            if code.strip():
+                compiler = normalize(problem.compiler) or self._compiler
+                items.append((problem, code, compiler))
+        if not items:
+            self._toast_warning("没有可提交的代码", "请先解题或在这些题目中编写代码")
+            return
+        self._begin_op()
+
+        def job():
+            outcomes = []
+            for problem, code, compiler in items:
+                try:
+                    sid, judged = self.runner.submit(exam_id, problem, code, compiler)
+                    outcomes.append((problem, sid, judged))
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("批量提交失败 problem=%s: %s", problem.id, exc)
+                    outcomes.append((problem, "", None))
+            return outcomes
+
+        run_async(
+            job,
+            on_done=self._on_batch_submit_done,
+            on_error=self._on_async_error,
+        )
+        self._toast_info("开始批量提交", f"共 {len(items)} 题，按 PTA 限频逐题提交")
+
+    def _on_batch_submit_done(self, outcomes: list[tuple]) -> None:
+        self._end_op()
+        accepted = 0
+        for problem, _sid, judged in outcomes:
+            if judged is None:
+                continue
+            status = (judged.status or "").upper()
+            view = view_from_judge(judged, problem.score or None)
+            self._judge[problem.id] = view
+            if status == "ACCEPTED":
+                accepted += 1
+                new_status = "PROBLEM_ACCEPTED"
+            elif status:
+                new_status = "PROBLEM_WRONG_ANSWER"
+            else:
+                new_status = problem.problem_status
+            if new_status != problem.problem_status:
+                ProblemStore.set_status(problem.id, new_status)
+                problem.problem_status = new_status
+            if self._current is not None and self._current.id == problem.id:
+                self.judge_panel.set_view(view)
+        bus.progress_changed.emit()
+        if accepted:
+            self._toast_success("批量提交完成", f"{accepted}/{len(outcomes)} 题通过 PTA 全部评测")
+        else:
+            self._toast_warning("批量提交完成", f"提交了 {len(outcomes)} 题，可在记录页查看详细判题")
+
+    # ---------------------------------------------------------- feedback repair
+    def _repair_from_feedback(self, feedback: str) -> None:
+        problem, exam_id = self._current, self._exam_id()
+        if problem is None or not exam_id or not feedback.strip():
+            return
+        if self.coordinator.queue.active():
+            self._toast_warning("队列忙", "请等待当前批次结束后再修复")
+            return
+        code = self.editor.toPlainText()
+        running_view = JudgeView(
+            kind="running", pill="修复中",
+            title="正在根据失败反馈修复代码…",
+            detail="生成后仍会在 PTA 在线调试验证",
+        )
+        self._judge[problem.id] = running_view
+        self.judge_panel.set_view(running_view)
+        self.coordinator.repair_one(
+            exam_id, problem, code, [feedback[:1600]], self._compiler
+        )
+        self._toast_info("开始反馈修复", f"已把 {len(feedback.splitlines())} 行失败信息回灌模型")
 
     # ------------------------------------------------------------------ debug
     def _debug(self) -> None:
@@ -1281,9 +1560,12 @@ class SolverPage(QWidget):
                 f'<span style="color:{color};"><b>{tag}</b> {marks.get(entry.state, "○")}</span>'
             )
         self.queue_items.setText("&nbsp;&nbsp;&nbsp;".join(parts))
+        self.submit_success_button.setVisible(
+            not active and bool(self._last_successful)
+        )
         self.queue_wrap.setVisible(True)
         if not active:
-            QTimer.singleShot(4000, self._hide_queue_if_idle)
+            QTimer.singleShot(6000, self._hide_queue_if_idle)
         self._update_actions()
 
     def _hide_queue_if_idle(self) -> None:
@@ -1308,6 +1590,10 @@ class SolverPage(QWidget):
 
     # ------------------------------------------------------------------ progress
     def _on_progress_changed(self) -> None:
+        # Multiple workers can finish within milliseconds; coalesce UI rebuilds.
+        self._progress_timer.start()
+
+    def _do_progress_changed(self) -> None:
         sid = self._current_set_id()
         if not sid:
             return

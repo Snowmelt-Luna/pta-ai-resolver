@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+
 from PyQt6.QtCore import QObject, QTimer, QUrl, pyqtSignal
 from PyQt6.QtNetwork import QNetworkCookie
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
@@ -33,6 +35,7 @@ class LoginFlow(QObject):
         self._view: QWebEngineView | None = None
         self._page: QWebEnginePage | None = None
         self._cookies: dict[tuple[str, str, str], str] = {}
+        self._cookie_lock = threading.RLock()
         self._verify_timer = QTimer(self)
         self._verify_timer.setSingleShot(True)
         self._verify_timer.timeout.connect(self._verify_session)
@@ -63,6 +66,7 @@ class LoginFlow(QObject):
         )
         cookie_store = self.profile.cookieStore()
         cookie_store.cookieAdded.connect(self._on_cookie_added)
+        cookie_store.cookieRemoved.connect(self._on_cookie_removed)
         cookie_store.loadAllCookies()
 
         page = QWebEnginePage(self.profile, self)
@@ -79,15 +83,28 @@ class LoginFlow(QObject):
         view.load(QUrl(self.settings.pta.passport_url))
         logger.info("已打开 PTA 官方登录页")
 
-    def _on_cookie_added(self, cookie: QNetworkCookie) -> None:
-        # Runs on Chromium's IO thread: keep this handler strictly lightweight.
+    def _cookie_key(self, cookie: QNetworkCookie) -> tuple[str, str, str] | None:
         domain = cookie.domain().lstrip(".")
         if "pintia.cn" not in domain:
-            return
+            return None
         name = bytes(cookie.name()).decode("utf-8", errors="ignore")
+        return (name, domain, cookie.path() or "/") if name else None
+
+    def _on_cookie_added(self, cookie: QNetworkCookie) -> None:
+        # Runs on Chromium's IO thread: keep this handler strictly lightweight.
+        key = self._cookie_key(cookie)
+        if key is None:
+            return
         value = bytes(cookie.value()).decode("utf-8", errors="ignore")
-        if name:
-            self._cookies[(name, domain, cookie.path())] = value
+        with self._cookie_lock:
+            self._cookies[key] = value
+
+    def _on_cookie_removed(self, cookie: QNetworkCookie) -> None:
+        key = self._cookie_key(cookie)
+        if key is None:
+            return
+        with self._cookie_lock:
+            self._cookies.pop(key, None)
 
     def _on_url_changed(self, url: QUrl) -> None:
         self._check_login_redirect(url)
@@ -139,10 +156,11 @@ class LoginFlow(QObject):
             logger.info("跳转后会话尚未完全生效，保持在登录页等待用户完成操作")
 
     def _collect_records(self) -> list[dict[str, str]]:
-        records = [
-            {"name": name, "domain": domain.lstrip("."), "path": path or "/", "value": value}
-            for (name, domain, path), value in self._cookies.items()
-        ]
+        with self._cookie_lock:
+            records = [
+                {"name": name, "domain": domain.lstrip("."), "path": path or "/", "value": value}
+                for (name, domain, path), value in self._cookies.items()
+            ]
         # Chromium's persistent Cookie DB is authoritative for HttpOnly cookies
         from_db = read_webengine_cookies(data_dir() / "web_profile")
         merged: dict[tuple[str, str, str], str] = {}
@@ -182,4 +200,5 @@ class LoginFlow(QObject):
             profile = self.profile
             self.profile = None
             profile.cookieStore().cookieAdded.disconnect(self._on_cookie_added)
+            profile.cookieStore().cookieRemoved.disconnect(self._on_cookie_removed)
             profile.deleteLater()

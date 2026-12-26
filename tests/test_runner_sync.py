@@ -5,10 +5,9 @@ from __future__ import annotations
 import json
 
 import httpx
-import pytest
 
 from app.core.pta.client import PtaClient
-from app.core.pta.models import JudgeCase, JudgeResult, Problem, ProblemSet, ProblemType
+from app.core.pta.models import Problem, ProblemType
 from app.core.pta.runner import PtaRunner
 from app.core.pta.session import SessionKeeper
 from app.core.pta.sync import (
