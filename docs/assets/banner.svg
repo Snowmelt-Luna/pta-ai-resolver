@@ -1,128 +1,173 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" role="img" aria-label="PTA AI Resolver banner">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-label="PTA AI Resolver — 让每一道题，都有可验证的答案">
+  <title>PTA AI Resolver v0.3.1</title>
+  <desc>Windows 桌面端 PTA 辅助工具：官方登录、云端大模型、PTA 在线调试、反馈闭环修复。</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#08101C"/>
-      <stop offset="55%" stop-color="#0F1D30"/>
-      <stop offset="100%" stop-color="#0A1424"/>
+      <stop offset="0%" stop-color="#F3F5F9"/>
+      <stop offset="100%" stop-color="#F3F5F9"/>
     </linearGradient>
-    <radialGradient id="glowA" cx="82%" cy="32%" r="48%">
-      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0"/>
+    <radialGradient id="glowA" cx="84%" cy="18%" r="46%">
+      <stop offset="0%" stop-color="#4F46E5" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#4F46E5" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="glowB" cx="18%" cy="88%" r="42%">
-      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.20"/>
-      <stop offset="100%" stop-color="#818CF8" stop-opacity="0"/>
+    <radialGradient id="glowB" cx="8%" cy="96%" r="42%">
+      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="topbar" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#22D3EE"/>
-    </linearGradient>
-    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="50%" stop-color="#A78BFA"/>
+      <stop offset="50%" stop-color="#4F46E5"/>
       <stop offset="100%" stop-color="#34D399"/>
     </linearGradient>
-    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.09"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03"/>
-    </linearGradient>
-    <linearGradient id="line" x1="0" y1="0" x2="1" y2="0">
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#22D3EE"/>
       <stop offset="100%" stop-color="#34D399"/>
     </linearGradient>
     <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
-      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#94A3B8" stroke-opacity="0.07" stroke-width="1"/>
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#0F172A" stroke-opacity="0.045" stroke-width="1"/>
     </pattern>
-    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="10" result="b"/>
-      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    <filter id="cardShadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#000000" flood-opacity="0.16"/>
     </filter>
-    <filter id="cardShadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#000000" flood-opacity="0.45"/>
-    </filter>
+    <clipPath id="winClip"><rect x="672" y="42" width="464" height="300" rx="14"/></clipPath>
   </defs>
 
-  <!-- Background -->
-  <rect width="1200" height="360" fill="url(#bg)"/>
-  <rect width="1200" height="360" fill="url(#grid)"/>
-  <rect width="1200" height="360" fill="url(#glowA)"/>
-  <rect width="1200" height="360" fill="url(#glowB)"/>
-  <rect x="0" y="0" width="1200" height="3" fill="url(#accent)"/>
+  <!-- backdrop -->
+  <rect width="1200" height="400" fill="#F3F5F9"/>
+  <rect width="1200" height="400" fill="url(#grid)"/>
+  <rect width="1200" height="400" fill="url(#glowA)"/>
+  <rect width="1200" height="400" fill="url(#glowB)"/>
+  <rect x="0" y="0" width="1200" height="3" fill="url(#topbar)"/>
 
-  <!-- Left: Brand -->
-  <g font-family="Segoe UI, Microsoft YaHei UI, system-ui, sans-serif">
-    <rect x="64" y="52" width="222" height="24" rx="12" fill="#22D3EE" fill-opacity="0.12" stroke="#22D3EE" stroke-opacity="0.35"/>
-    <circle cx="80" cy="64" r="4" fill="#34D399"/>
-    <text x="92" y="68" fill="#7DD3FC" font-size="11" font-weight="600" letter-spacing="1.4">WINDOWS DESKTOP · OPEN SOURCE</text>
+  <g font-family="'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC', sans-serif">
+    <!-- eyebrow -->
+    <rect x="64" y="44" width="308" height="26" rx="13" fill="#4F46E5" fill-opacity="0.10" stroke="#4F46E5" stroke-opacity="0.35"/>
+    <circle cx="80" cy="57" r="3.6" fill="#0E9F6E"/>
+    <text x="92" y="61" fill="#4338CA" font-size="10" font-weight="600" letter-spacing="1.3">WINDOWS DESKTOP · OPEN SOURCE · GPL-3.0</text>
 
-    <!-- Logo mark -->
-    <rect x="64" y="98" width="58" height="58" rx="16" fill="url(#brand)" filter="url(#soft)"/>
-    <path d="M79 127 L89 137 L108 116" fill="none" stroke="#08101C" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="110" cy="112" r="3" fill="#08101C"/>
+    <!-- brand -->
+    <rect x="64" y="90" width="60" height="60" rx="16" fill="url(#brand)"/>
+    <path d="M79.5 123.4 L89.1 133.0 L108.5 111.9" fill="none" stroke="#08101C" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="110.2" cy="108.2" r="2.6" fill="#08101C"/>
+    <text x="140" y="134" fill="#0F172A" font-size="40" font-weight="700" letter-spacing="-0.8">PTA AI Resolver</text>
+    <rect x="462" y="102" width="66" height="24" rx="12" fill="#EEF0FF" stroke="#4F46E5" stroke-opacity="0.45"/>
+    <text x="495" y="118" text-anchor="middle" fill="#4338CA" font-size="11.5" font-weight="700">v0.3.1</text>
 
-    <text x="140" y="139" fill="#F8FAFC" font-size="40" font-weight="700" letter-spacing="-0.8">PTA AI Resolver</text>
-    <text x="66" y="186" fill="#CBD5E1" font-size="17">官方登录 · 云端推理 · 本地沙箱 · 判题回灌</text>
-    <text x="66" y="216" fill="#38BDF8" font-size="15" font-weight="600">让每一道题，都有可验证的答案</text>
+    <text x="64" y="190" fill="#4338CA" font-size="19" font-weight="600">让每一道题，都有可验证的答案。</text>
+    <text x="64" y="219" fill="#505C72" font-size="13.5">官方登录 · 云端大模型 · PTA 在线调试 · 反馈闭环修复</text>
 
-    <!-- Tech pills -->
-    <g font-size="11" font-weight="600" letter-spacing="0.4">
-      <rect x="66" y="250" width="86" height="26" rx="13" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.14"/>
-      <text x="80" y="267" fill="#E2E8F0">PyQt6 · Fluent</text>
-      <rect x="160" y="250" width="96" height="26" rx="13" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.14"/>
-      <text x="174" y="267" fill="#E2E8F0">OpenAI 兼容</text>
-      <rect x="264" y="250" width="112" height="26" rx="13" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.14"/>
-      <text x="278" y="267" fill="#E2E8F0">Win32 Sandbox</text>
-      <rect x="384" y="250" width="78" height="26" rx="13" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.14"/>
-      <text x="398" y="267" fill="#E2E8F0">GPL v3</text>
+    <!-- feature pills -->
+    <rect x="64" y="244" width="96" height="28" rx="14.0" fill="#FFFFFF" stroke="#E2E6EF"/><text x="112.0" y="262.0" text-anchor="middle" fill="#0F172A" font-size="11" font-weight="600">PyQt6 6.11</text>
+    <rect x="168" y="244" width="122" height="28" rx="14.0" fill="#FFFFFF" stroke="#E2E6EF"/><text x="229.0" y="262.0" text-anchor="middle" fill="#0F172A" font-size="11" font-weight="600">HarmonyOS Sans</text>
+    <rect x="298" y="244" width="88" height="28" rx="14.0" fill="#FFFFFF" stroke="#E2E6EF"/><text x="342.0" y="262.0" text-anchor="middle" fill="#0F172A" font-size="11" font-weight="600">36 种语言</text>
+    <rect x="394" y="244" width="80" height="28" rx="14.0" fill="#FFFFFF" stroke="#E2E6EF"/><text x="434.0" y="262.0" text-anchor="middle" fill="#0F172A" font-size="11" font-weight="600">在线调试</text>
+    <rect x="482" y="244" width="96" height="28" rx="14.0" fill="#FFFFFF" stroke="#E2E6EF"/><text x="530.0" y="262.0" text-anchor="middle" fill="#0F172A" font-size="11" font-weight="600">DPAPI 加密</text>
+
+    <text x="64" y="308" fill="#505C72" font-size="11.5">四步新手引导 · 统一 MessageBox / Toast · 全局异常保护 · 1920 × 1080</text>
+
+    <!-- app window illustration -->
+    <g filter="url(#cardShadow)">
+      <rect x="672" y="42" width="464" height="300" rx="14" fill="#FFFFFF" stroke="#E2E6EF"/>
     </g>
-    <text x="66" y="316" fill="#94A3B8" font-size="11">本地 DPAPI 加密凭据 · 566 道题真实联调验证 · 自动 Release</text>
-  </g>
+    <g clip-path="url(#winClip)">
+      <!-- top bar -->
+      <rect x="672" y="42" width="464" height="38" fill="#FFFFFF"/>
+      <line x1="672" y1="80" x2="1136" y2="80" stroke="#E2E6EF" stroke-width="1"/>
+      <rect x="686" y="51" width="17" height="17" rx="5" fill="url(#brand)"/>
+      <path d="M691 59.5 L693.2 61.7 L697.2 57.3" fill="none" stroke="#08101C" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="710" y="63.5" fill="#0F172A" font-size="9.5" font-weight="700">PTA AI Resolver</text>
+      <text x="806" y="63.5" fill="#8793A8" font-size="8.5">工作台</text>
+      <text x="836" y="63.5" fill="#4F46E5" font-size="8.5" font-weight="700">题库</text>
+      <rect x="835" y="76" width="15" height="2" rx="1" fill="#4F46E5"/>
+      <text x="860" y="63.5" fill="#8793A8" font-size="8.5">记录</text>
+      <text x="884" y="63.5" fill="#8793A8" font-size="8.5">设置</text>
+      <rect x="986" y="51" width="80" height="18" rx="9" fill="#F6F8FB" stroke="#E2E6EF"/>
+      <circle cx="997" cy="60" r="2.4" fill="#0E9F6E"/>
+      <text x="1003" y="63" fill="#505C72" font-size="7.5">已同步 · 644 题</text>
+      <circle cx="1110" cy="60" r="8.5" fill="#EEF0FF"/>
+      <text x="1110" y="63" text-anchor="middle" fill="#4338CA" font-size="8" font-weight="700">S</text>
 
-  <!-- Right: Pipeline glass card -->
-  <g filter="url(#cardShadow)">
-    <rect x="684" y="44" width="452" height="272" rx="20" fill="url(#glass)" stroke="#FFFFFF" stroke-opacity="0.16"/>
-  </g>
-  <g font-family="Segoe UI, Microsoft YaHei UI, system-ui, sans-serif">
-    <text x="712" y="76" fill="#7DD3FC" font-size="11" font-weight="700" letter-spacing="1.6">SOLVING PIPELINE</text>
-    <circle cx="1038" cy="72" r="4" fill="#34D399"/>
-    <text x="1048" y="76" fill="#34D399" font-size="10" font-weight="600" letter-spacing="0.8">VERIFIED</text>
+      <!-- left list pane -->
+      <rect x="684" y="92" width="104" height="236" rx="8" fill="#F6F8FB" stroke="#E2E6EF"/>
+      <rect x="692" y="100" width="34" height="12" rx="6" fill="#EEF0FF"/>
+      <rect x="698" y="105" width="22" height="3" rx="1.5" fill="#4F46E5"/>
+      <rect x="732" y="100" width="30" height="12" rx="6" fill="#FFFFFF" stroke="#E2E6EF"/>
+      <rect x="738" y="105" width="18" height="3" rx="1.5" fill="#C9D0DD"/>
+      <circle cx="698" cy="124" r="2.4" fill="#0E9F6E"/>
+      <rect x="706" y="119" width="56" height="5" rx="2.5" fill="#C9D0DD"/>
+      <rect x="706" y="128" width="30" height="3.5" rx="1.75" fill="#E2E6EF"/>
+      <circle cx="698" cy="149" r="2.4" fill="#0E9F6E"/>
+      <rect x="706" y="144" width="56" height="5" rx="2.5" fill="#C9D0DD"/>
+      <rect x="706" y="153" width="22" height="3.5" rx="1.75" fill="#E2E6EF"/>
+      <circle cx="698" cy="174" r="2.4" fill="#0E9F6E"/>
+      <rect x="706" y="169" width="44" height="5" rx="2.5" fill="#C9D0DD"/>
+      <rect x="706" y="178" width="30" height="3.5" rx="1.75" fill="#E2E6EF"/>
+      <circle cx="698" cy="199" r="2.4" fill="#0E9F6E"/>
+      <rect x="706" y="194" width="56" height="5" rx="2.5" fill="#C9D0DD"/>
+      <rect x="706" y="203" width="22" height="3.5" rx="1.75" fill="#E2E6EF"/>
+      <rect x="688" y="213" width="96" height="22" rx="6" fill="#EEF0FF"/><rect x="688" y="217" width="3" height="14" rx="1.5" fill="#4F46E5"/>
+      <circle cx="698" cy="224" r="2.4" fill="#4F46E5"/>
+      <rect x="706" y="219" width="56" height="5" rx="2.5" fill="#C9D0DD"/>
+      <rect x="706" y="228" width="30" height="3.5" rx="1.75" fill="#E2E6EF"/>
+      <circle cx="698" cy="249" r="2.4" fill="#8793A8"/>
+      <rect x="706" y="244" width="56" height="5" rx="2.5" fill="#C9D0DD"/>
+      <rect x="706" y="253" width="22" height="3.5" rx="1.75" fill="#E2E6EF"/>
 
-    <!-- Vertical connector -->
-    <line x1="734" y1="112" x2="734" y2="252" stroke="url(#line)" stroke-width="2" stroke-opacity="0.65"/>
+      <!-- statement pane -->
+      <rect x="796" y="92" width="186" height="236" rx="8" fill="#FFFFFF" stroke="#E2E6EF"/>
+      <rect x="808" y="104" width="112" height="8" rx="4" fill="#0F172A" opacity="0.85"/>
+      <rect x="808" y="120" width="72" height="4.5" rx="2.25" fill="#8793A8"/>
+      <rect x="808" y="136" width="160" height="4.5" rx="2.25" fill="#C9D0DD"/>
+      <rect x="808" y="147" width="150" height="4.5" rx="2.25" fill="#C9D0DD"/>
+      <rect x="808" y="158" width="160" height="4.5" rx="2.25" fill="#C9D0DD"/>
+      <rect x="808" y="169" width="104" height="4.5" rx="2.25" fill="#C9D0DD"/>
+      <rect x="808" y="190" width="44" height="6" rx="3" fill="#4F46E5"/>
+      <rect x="808" y="204" width="162" height="56" rx="6" fill="#F7F8FC" stroke="#E2E6EF"/>
+      <rect x="818" y="214" width="92" height="4" rx="2" fill="#505C72" opacity="0.6"/>
+      <rect x="818" y="225" width="124" height="4" rx="2" fill="#505C72" opacity="0.6"/>
+      <rect x="818" y="236" width="70" height="4" rx="2" fill="#505C72" opacity="0.6"/>
+      <rect x="818" y="247" width="102" height="4" rx="2" fill="#505C72" opacity="0.6"/>
+      <rect x="808" y="274" width="152" height="4.5" rx="2.25" fill="#C9D0DD"/>
+      <rect x="808" y="285" width="132" height="4.5" rx="2.25" fill="#C9D0DD"/>
+      <rect x="808" y="296" width="86" height="4.5" rx="2.25" fill="#C9D0DD"/>
 
-    <!-- Step 1 -->
-    <circle cx="734" cy="112" r="13" fill="#0F1D30" stroke="#38BDF8" stroke-width="2"/>
-    <text x="734" y="116" text-anchor="middle" fill="#38BDF8" font-size="10" font-weight="700">01</text>
-    <rect x="762" y="92" width="342" height="40" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#FFFFFF" stroke-opacity="0.10"/>
-    <text x="778" y="117" fill="#F1F5F9" font-size="13" font-weight="600">官方登录页</text>
-    <text x="902" y="117" fill="#94A3B8" font-size="11">Cookie 自动采集 · DPAPI 加密</text>
+      <!-- editor + judge pane -->
+      <rect x="990" y="92" width="64" height="20" rx="6" fill="#FFFFFF" stroke="#E2E6EF"/>
+      <text x="998" y="105.5" fill="#505C72" font-size="7">Python 3</text>
+      <rect x="1090" y="92" width="34" height="20" rx="6" fill="#4F46E5"/>
+      <text x="1107" y="105.5" text-anchor="middle" fill="#FFFFFF" font-size="7.5" font-weight="700">解题</text>
+      <rect x="990" y="118" width="134" height="110" rx="8" fill="#F7F8FC" stroke="#E2E6EF"/>
+      <rect x="1004" y="132" width="3" height="4" rx="1" fill="#8793A8" opacity="0.5"/>
+      <rect x="1016" y="132" width="14" height="4.5" rx="2.25" fill="#6D28D9" opacity="0.85"/>
+      <rect x="1035" y="132" width="28" height="4.5" rx="2.25" fill="#505C72" opacity="0.85"/>
+      <rect x="1004" y="146" width="3" height="4" rx="1" fill="#8793A8" opacity="0.5"/>
+      <rect x="1016" y="146" width="10" height="4.5" rx="2.25" fill="#6D28D9" opacity="0.85"/>
+      <rect x="1031" y="146" width="18" height="4.5" rx="2.25" fill="#0B7A5A" opacity="0.85"/>
+      <rect x="1004" y="160" width="3" height="4" rx="1" fill="#8793A8" opacity="0.5"/>
+      <rect x="1024" y="160" width="8" height="4.5" rx="2.25" fill="#6D28D9" opacity="0.85"/>
+      <rect x="1037" y="160" width="16" height="4.5" rx="2.25" fill="#505C72" opacity="0.85"/>
+      <rect x="1058" y="160" width="20" height="4.5" rx="2.25" fill="#B45309" opacity="0.85"/>
+      <rect x="1004" y="174" width="3" height="4" rx="1" fill="#8793A8" opacity="0.5"/>
+      <rect x="1024" y="174" width="12" height="4.5" rx="2.25" fill="#505C72" opacity="0.85"/>
+      <rect x="1041" y="174" width="22" height="4.5" rx="2.25" fill="#0B7A5A" opacity="0.85"/>
+      <rect x="1004" y="188" width="3" height="4" rx="1" fill="#8793A8" opacity="0.5"/>
+      <rect x="1024" y="188" width="10" height="4.5" rx="2.25" fill="#6D28D9" opacity="0.85"/>
+      <rect x="1004" y="202" width="3" height="4" rx="1" fill="#8793A8" opacity="0.5"/>
+      <rect x="1016" y="202" width="26" height="4.5" rx="2.25" fill="#505C72" opacity="0.85"/>
+      <rect x="990" y="236" width="134" height="92" rx="8" fill="#E1F6EE" stroke="#0E9F6E" stroke-opacity="0.45"/>
+      <rect x="1000" y="246" width="46" height="15" rx="7.5" fill="#0E9F6E" fill-opacity="0.18"/>
+      <text x="1023" y="257" text-anchor="middle" fill="#0E9F6E" font-size="7.5" font-weight="700">Accepted</text>
+      <text x="1000" y="286" fill="#0F172A" font-size="17" font-weight="700">10 / 10</text>
+      <text x="1000" y="301" fill="#505C72" font-size="7.5">5 / 5 测试点通过</text>
+      <rect x="1000" y="310" width="114" height="4" rx="2" fill="#E6EAF2"/>
+      <rect x="1000" y="310" width="114" height="4" rx="2" fill="#0E9F6E"/>
+    </g>
+    <rect x="672" y="42" width="464" height="300" rx="14" fill="none" stroke="#E2E6EF"/>
 
-    <!-- Step 2 -->
-    <circle cx="734" cy="158" r="13" fill="#0F1D30" stroke="#A78BFA" stroke-width="2"/>
-    <text x="734" y="162" text-anchor="middle" fill="#A78BFA" font-size="10" font-weight="700">02</text>
-    <rect x="762" y="138" width="342" height="40" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#FFFFFF" stroke-opacity="0.10"/>
-    <text x="778" y="163" fill="#F1F5F9" font-size="13" font-weight="600">云端 AI 生成</text>
-    <text x="902" y="163" fill="#94A3B8" font-size="11">OpenAI 兼容 · 多轮定向修复</text>
-
-    <!-- Step 3 -->
-    <circle cx="734" cy="204" r="13" fill="#0F1D30" stroke="#22D3EE" stroke-width="2"/>
-    <text x="734" y="208" text-anchor="middle" fill="#22D3EE" font-size="10" font-weight="700">03</text>
-    <rect x="762" y="184" width="342" height="40" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#FFFFFF" stroke-opacity="0.10"/>
-    <text x="778" y="209" fill="#F1F5F9" font-size="13" font-weight="600">AST + 沙箱验证</text>
-    <text x="930" y="209" fill="#94A3B8" font-size="11">Job Object · 样例硬判定</text>
-
-    <!-- Step 4 -->
-    <circle cx="734" cy="250" r="13" fill="#0F1D30" stroke="#34D399" stroke-width="2"/>
-    <text x="734" y="254" text-anchor="middle" fill="#34D399" font-size="10" font-weight="700">04</text>
-    <rect x="762" y="230" width="342" height="40" rx="10" fill="#34D399" fill-opacity="0.10" stroke="#34D399" stroke-opacity="0.35"/>
-    <text x="778" y="255" fill="#6EE7B7" font-size="13" font-weight="600">串行提交 · 判题回灌</text>
-    <text x="948" y="255" fill="#A7F3D0" font-size="11">ACCEPTED 10/10</text>
-
-    <!-- Footer metrics -->
-    <line x1="712" y1="284" x2="1108" y2="284" stroke="#FFFFFF" stroke-opacity="0.12"/>
-    <text x="712" y="303" fill="#94A3B8" font-size="10">7 题目集</text>
-    <text x="790" y="303" fill="#94A3B8" font-size="10">566 道题</text>
-    <text x="874" y="303" fill="#94A3B8" font-size="10">564 样例</text>
-    <text x="966" y="303" fill="#94A3B8" font-size="10">真实 AC 验证</text>
+    <!-- footer -->
+    <line x1="64" y1="356" x2="1136" y2="356" stroke="#E2E6EF" stroke-width="1"/>
+    <text x="64" y="380" fill="#505C72" font-size="11">8 个题目集 · 644 道题 · 744 条提交 · 56 项测试</text>
+    <text x="1136" y="380" text-anchor="end" fill="#505C72" font-size="11">github.com/Snowmelt-Luna/pta-ai-resolver</text>
   </g>
 </svg>

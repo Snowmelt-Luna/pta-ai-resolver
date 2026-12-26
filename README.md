@@ -1,190 +1,270 @@
 <div align="center">
 
-![PTA AI Resolver Banner](docs/assets/banner.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.svg">
+  <img src="docs/assets/banner-light.svg" alt="PTA AI Resolver — 让每一道题，都有可验证的答案" width="100%">
+</picture>
 
-<p>
-  <img src="docs/assets/logo.svg" width="76" height="76" alt="PTA AI Resolver 项目图标" />
-</p>
+<br/>
 
-# PTA AI Resolver
+[![Release](https://img.shields.io/github/v/release/Snowmelt-Luna/pta-ai-resolver?style=flat-square&color=4F46E5&label=release&logo=github)](https://github.com/Snowmelt-Luna/pta-ai-resolver/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0-0EA5E9?style=flat-square)](LICENSE) [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/) [![PyQt6](https://img.shields.io/badge/PyQt6-6.11-41CD52?style=flat-square&logo=qt&logoColor=white)](https://www.riverbankcomputing.com/software/pyqt/) [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows&logoColor=white)](https://www.microsoft.com/) [![Tests](https://img.shields.io/badge/tests-58%20passed-0E9F6E?style=flat-square)](tests/) [![Stars](https://img.shields.io/github/stars/Snowmelt-Luna/pta-ai-resolver?style=flat-square&color=FBBF24&logo=github)](https://github.com/Snowmelt-Luna/pta-ai-resolver/stargazers)
 
 **让每一道题，都有可验证的答案。**
 
-面向普通用户的 Windows 桌面端 PTA 辅助工具 —— 内置官方登录、云端大模型推理、PTA 在线调试验证与失败反馈修复，全程轻量、可视、可控。
+面向普通用户的 Windows 桌面端 PTA 辅助工具：官方登录 · 云端大模型 · PTA 在线调试验证 · 失败反馈修复
 
-[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![PyQt6](https://img.shields.io/badge/PyQt6-6.11-00D2BE?logo=qt&logoColor=white)](https://www.riverbankcomputing.com/software/pyqt/)
-[![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows&logoColor=white)](https://www.microsoft.com/)
-[![Tests](https://img.shields.io/badge/Tests-56%2F56%20passing-brightgreen)](tests/)
-[![Release](https://img.shields.io/github/v/release/Snowmelt-Luna/pta-ai-resolver?color=4CAF50)](https://github.com/Snowmelt-Luna/pta-ai-resolver/releases/latest)
-[![License](https://img.shields.io/badge/License-GPL--3.0-4CAF50?logo=gnu&logoColor=white)](LICENSE)
-
-[快速开始](#-60-秒快速开始) · [系统架构](#-系统架构) · [解题闭环](#-端到端解题闭环) · [真实战绩](#-真实联调战绩) · [使用手册](docs/USER_GUIDE.md) · [协议文档](docs/PTA_PROTOCOL.md)
+[亮点](#亮点) · [界面预览](#界面预览) · [功能地图](#功能地图) · [系统架构](#系统架构) · [解题闭环](#解题闭环) · [实测记录](#实测记录) · [快速开始](#快速开始) · [文档](#文档)
 
 </div>
 
 ---
 
-## ✨ 为什么不只是「接个大模型」
+## 亮点
 
-绝大多数 AI 刷题工具止步于「把题面丢给模型，抄回答案」。本项目的核心是**把模型降级为候选生成器，把正确性交给物理判定环**：
-
-> **🖼 多模态读图**：自动解析题面中的 `~/xxx.jpg` 图片资源（规则图、公式图、示意图），以 OpenAI 兼容 `image_url` 发给支持视觉的模型；解题台也直接渲染题面图片。
+不是把题面丢给模型就结束。PTA AI Resolver 把模型当作候选生成器，把正确性交给 **PTA 自己的评测机**，再用一套原生桌面体验把整个过程做得安静、清晰、可控。
 
 <table>
   <tr>
-    <td width="25%" align="center"><b>🔐 官方登录，零风控对抗</b><br/>内置浏览器打开 <code>pintia.cn/auth/login</code>，你亲自完成官方验证，程序自动采集并加密会话，不碰滑块协议。</td>
-    <td width="25%" align="center"><b>🧪 本地沙箱硬判定</b><br/>AST 静态审查 + Win32 Job Object 内存/超时限制，先跑通题面样例，才允许提交。</td>
-    <td width="25%" align="center"><b>🔁 判题失败回灌修复</b><br/>真实 PTA 失败用例自动反馈给模型定向修复，重生成、重验证、重提交，形成闭环。</td>
-    <td width="25%" align="center"><b>🎛 交卷门禁可调</b><br/>练习集可全自动，考试类强制二次确认；客观题交卷前无法自查的风险会被明确提示。</td>
+    <td width="50%" valign="top">
+      <b>在线调试，与评测机同环境</b><br/>
+      生成代码后直接用 PTA 在线调试跑完全部样例——不计分、不写提交记录；失败差异回灌模型定向修复（默认最多 3 轮），通过后再提交。
+    </td>
+    <td width="50%" valign="top">
+      <b>36 种语言，零本地环境</b><br/>
+      编译器列表取自题目集实际开放的配置：C / C++ / Go / Java / Python / Rust… 本机无需安装任何编译器或 SDK，也不依赖本地沙箱。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <b>官方登录，零风控对抗</b><br/>
+      内置浏览器打开官方登录页，账号密码 / 验证码 / 微信扫码均由你亲自完成；Cookie 自动采集、DPAPI 加密、双重判活，不碰滑块协议。
+    </td>
+    <td width="50%" valign="top">
+      <b>数据实时同步</b><br/>
+      登录即静默同步题目集、真实做题状态、官方提交记录与完成度；工作台、题库页头、统计看板共用同一份聚合数据并即时刷新。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <b>自绘桌面体验</b><br/>
+      无边框窗口 + 设计令牌亮暗主题，内置 HarmonyOS Sans SC；默认窗口 1920×1080，四步新手引导，图标化空态直接给出下一步动作。
+    </td>
+    <td width="50%" valign="top">
+      <b>统一反馈与异常保护</b><br/>
+      自绘 MessageBox 与 Toast 取代系统弹窗；全局捕获主线程与工作线程未处理异常，记录日志并弹出可复制的错误详情，应用继续运行。
+    </td>
   </tr>
 </table>
 
 ---
 
-## 🏗 系统架构
+## 界面预览
 
-PyQt6 前后端一体、四层解耦；所有网络与 AI 任务在线程池运行，通过 `pyqtSignal` 回传主线程刷新自绘界面。
+全部截图均为实机运行抓取（默认窗口 **1920×1080**），支持浅色 / 深色 / 跟随系统即时切换。
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/workbench-light.png" alt="工作台 · 浅色" width="100%"><br/>
+      <sub><b>工作台</b> · 四指标、继续学习、题目集完成度、最近提交与运行队列</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/solver-light.png" alt="题库三栏工作台 · 浅色" width="100%"><br/>
+      <sub><b>题库</b> · 题目列表 / 题面 / 代码编辑器 + 判题面板</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/solver-dark.png" alt="题库三栏工作台 · 深色" width="100%"><br/>
+      <sub><b>深色主题</b> · 同一套设计令牌，一键切换</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/records-stats-light.png" alt="记录 · 统计" width="100%"><br/>
+      <sub><b>记录</b> · 判题历史、统计看板与近 7 天提交趋势</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/settings-light.png" alt="设置" width="100%"><br/>
+      <sub><b>设置</b> · 模型与连接、解题参数、外观与引导、账号</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/onboarding-light.png" alt="新手引导" width="100%"><br/>
+      <sub><b>新手引导</b> · 首次启动四步上手，可在设置中随时重看</sub>
+    </td>
+  </tr>
+</table>
+
+> 更多静态效果图与可交互原型见 [`docs/mockups/ui-preview.html`](docs/mockups/ui-preview.html)（顶部页签切换四页、主题按钮切换亮暗）。
+
+---
+
+## 功能地图
+
+| 页面 | 能做什么 |
+|---|---|
+| **工作台** | 已通过 / 已尝试 / 待修正 / 今日提交四项指标；继续学习（当前题目集进度 + 下一道未作答题目一键进入）；全部题目集完成度；最近提交；批量运行队列实时进度 |
+| **题库** | 三栏工作区：① 题目列表（筛选胶囊：全部 / 未作答 / 未通过 / 已通过 / 已收藏；搜索；多选批量解题；收藏星标）② 题面（PTA Markdown 子集 + 图片本地缓存，失败用例说明清晰）③ 语言下拉（该题目集开放的编译器）+ 代码编辑器（行号 / 高亮 / 草稿自动保存）+ 判题面板（状态、得分、用例表、失败差异、编译与运行输出）；底部队列条 |
+| **记录** | 判题历史（点击查看用例详情与编译输出）、统计（总提交 / 通过提交 / 通过率 / 平均分 + 题目集完成度 + 近 7 天提交柱状图）、运行日志（实时追加） |
+| **设置** | 模型与连接（DeepSeek / 通义千问 / Kimi / OpenAI 预设与自定义 OpenAI 兼容端点，API Key 加密保存，一键「测试连接」）；解题（默认语言 / AI 并发 / 最大修复轮次 / 调试超时 / 提交间隔）；外观与引导（主题即时预览、重看新手引导）；账号（登录状态 / 退出登录）；吸底保存条 |
+
+**细节设计**
+
+- **空态不是空白**：未同步题库、筛选无结果、无判题记录、队列空闲等场景，均显示矢量图标 + 原因说明 + 下一步按钮（如「立即同步题库」「清空筛选」「同步官方记录」）。
+- **确认与反馈**：退出登录、清空代码、取消全部任务、恢复默认设置均有二次确认；操作结果用顶部居中的圆角 Toast 轻提示。
+- **异常优雅降级**：任何未捕获异常都会写入滚动日志并弹出「出现了一点问题」对话框，附带可滚动的 traceback 与「复制错误信息」按钮，关闭后应用继续可用。
+- **极端内容**：超长题名单行省略并保留悬浮完整标题；大量条目滚动区按需渲染；缺字段/题面已不在缓存中的记录有明确占位说明。
+
+---
+
+## 系统架构
+
+PyQt6 前后端一体、四层解耦。所有网络与 AI 任务在线程池运行，通过 `pyqtSignal` 回到主线程刷新自绘界面。
 
 ```mermaid
-flowchart LR
-    subgraph UI["表现层 · Windows 11 Fluent"]
-        MW["无边框 QMainWindow + 顶部横栏<br/>工作台 / 题库 / 记录 / 设置"]
-        LOGIN["独立登录弹窗<br/>QWebEngineView"]
-        THEME["ThemeManager + tokens<br/>亮 / 暗 / 跟随系统 · 自绘令牌"]
+flowchart TB
+    subgraph UI["表现层 · PyQt6 自绘界面"]
+        direction LR
+        SHELL["无边框主窗口 + 顶部横栏<br/>工作台 · 题库 · 记录 · 设置"]
+        KIT["组件层<br/>EmptyState · MessageBox · Toast · Onboarding"]
+        THEME["主题与字体<br/>设计令牌 · HarmonyOS Sans"]
     end
 
     subgraph APP["应用编排层"]
+        direction LR
         BUS["EventBus 信号总线"]
-        COORD["TaskCoordinator<br/>AI 并发 2~3 · 任务队列"]
-        SYNC["SyncWorker<br/>题集 / 状态 / 提交历史"]
+        COORD["TaskCoordinator<br/>并发队列 · 取消 · 进度"]
+        SYNC["SyncWorker<br/>题集 / 状态 / 提交记录"]
     end
 
     subgraph CORE["领域层"]
-        PTA["PtaClient / SessionKeeper<br/>题面解析 · 样例清洗 · 状态同步"]
-        SUB["PtaRunner<br/>在线调试 · 正式提交 · 判题轮询"]
-        LLM["CloudProvider<br/>OpenAI 兼容 / 厂商预设 / 视觉"]
-        SBX["编译器表<br/>36 语言取自题目集配置"]
+        direction LR
+        PTA["PtaClient · SessionKeeper<br/>官方登录 · 题面解析 · 限频重试"]
+        RUNNER["PtaRunner<br/>在线调试 · 正式提交 · 判题轮询"]
+        SOLVER["SolverLoop · CloudProvider<br/>多轮修复 · 视觉题面"]
     end
 
-    subgraph INFRA["基础设施层"]
-        DB[("SQLite<br/>题集 · 题目 · 状态 · 提交 · 草稿")]
-        DPAPI["DPAPI 加密存储<br/>Cookie · API Key"]
-        LOG["RotatingFileHandler"]
+    subgraph INFRA["基础设施"]
+        direction LR
+        DB[("SQLite")]
+        DPAPI["DPAPI 加密"]
+        ERR["全局异常钩子 · 滚动日志"]
     end
 
-    LOGIN -->|"cookieAdded"| PTA
-    MW --> BUS --> COORD
-    COORD --> LLM
-    COORD --> SBX
-    COORD --> SUB
-    MW --> SYNC --> PTA
-    SUB --> PTA
+    SHELL --> BUS
+    KIT --> SHELL
+    THEME --> SHELL
+    BUS --> COORD
+    COORD --> SOLVER
+    COORD --> RUNNER
+    SHELL --> SYNC
+    SYNC --> PTA
+    RUNNER --> PTA
     PTA --> DB
-    SUB --> DB
+    RUNNER --> DB
+    SOLVER --> DPAPI
     PTA --> DPAPI
-    LLM --> DPAPI
-    BUS --> LOG
 ```
 
 ---
 
-## 🔄 端到端解题闭环
+## 解题闭环
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor U as 用户
-    participant W as 内置浏览器
-    participant P as PTA 协议层
-    participant A as 云端 AI
-    participant S as PTA 在线调试
-    participant J as PTA 判题
+    participant UI as PTA AI Resolver
+    participant AI as 云端模型
+    participant PTA as PTA 平台
 
-    U->>W: 打开官方登录页并登录
-    W-->>P: cookieAdded + 持久 Cookie 库
-    P->>P: 双重判活 (passport + 主域)
-    P-->>U: 自动关闭登录窗
-    U->>P: 刷新题目集 / 拉取题面
-    P->>P: 选项补齐 · 样例清洗 · 写入 SQLite
-    P-->>U: 展示题目与样例
-
+    U->>UI: 首次启动：新手引导 → 官方登录
+    UI->>PTA: 内置浏览器加载官方登录页
+    PTA-->>UI: cookieAdded + 持久 Cookie 库
+    UI->>PTA: 双重判活（passport + 主域）
+    UI->>PTA: 静默同步题目集 / 状态 / 提交记录
+    U->>UI: 选择题目 → 点击「解题」
     loop 最多 N 轮修复
-        U->>A: 生成候选代码 / 答案
-        A-->>S: JSON 代码
-        S->>S: customTestData 在评测机跑样例（不计分）
-        alt 样例未全过
-            S-->>A: 注入输入 / 期望 / 实际差异
-        else 样例全过
-            S-->>U: 允许提交
+        UI->>AI: 题面（含图片）+ 编译器提示词
+        AI-->>UI: 候选代码
+        UI->>PTA: 在线调试（customTestData，不计分）
+        alt 样例全部通过
+            PTA-->>UI: AC → 代码写入编辑器
+        else 存在失败样例
+            PTA-->>UI: 输入 / 期望 / 实际差异
+            UI->>AI: 回灌失败差异，定向修复
         end
     end
-
-    U->>J: 串行提交 (客观题整卷 / 编程题逐题)
-    J-->>P: submission_id
-    P->>J: 轮询判题详情
-    alt ACCEPTED
-        J-->>U: 得分与用例通过 ✓
-    else 判题失败
-        J-->>P: 真实 failing 用例
-        P->>A: 判题回灌修复 → 重新提交
+    U->>UI: 点击「提交到 PTA」
+    UI->>PTA: 串行提交（带节流）
+    PTA-->>UI: submission_id → 轮询判题详情
+    alt Accepted
+        UI-->>U: 进度与工作台实时刷新
+    else 未通过
+        UI-->>U: 失败用例优先展示，可修复后重提
     end
 ```
 
-### 判题与自动化状态机
-
-```mermaid
-stateDiagram-v2
-    [*] --> Unauthenticated
-    Unauthenticated --> Ready: 官方登录 + 双重判活
-    Ready --> Solving: 单题 / 批量解题
-    Solving --> LocalVerified: PTA 在线调试全部样例 AC
-    Solving --> Solving: 失败样例反馈定向修复
-    LocalVerified --> Submitted: 提交（带节流）
-    Submitted --> Accepted: 判题 ACCEPTED
-    Submitted --> Repairing: 判题 WA / RE / TLE
-    Repairing --> Submitted: 修改后重提
-    Accepted --> [*]
-```
+> 验证环节使用 PTA 官方在线调试通道（`customTestData` + `custom_test_data_submission=true`），在平台评测机上运行且不计分、不写入提交记录；应用内不提供交卷入口，避免不可逆误操作。
 
 ---
 
-## 📊 真实联调战绩
+## 设计系统
 
-在真实账号与自定义 `deepseek-r1` 端点上完成全链路验证，数据来自实际运行日志：
+界面完全自绘，颜色、字号、圆角与间距收敛在 `app/ui/theme/tokens.py` 一套三层令牌里，浅色与深色共用同一套语义。
 
-<table>
-  <tr>
-    <td align="center"><b>7</b><br/><sub>题目集</sub></td>
-    <td align="center"><b>566</b><br/><sub>缓存题目</sub></td>
-    <td align="center"><b>564</b><br/><sub>样例提取</sub></td>
-    <td align="center"><b>10 / 10</b><br/><sub>批量样例 AC</sub></td>
-    <td align="center"><b>10 / 10</b><br/><sub>真实提交得分</sub></td>
-    <td align="center"><b>30 / 30</b><br/><sub>核心测试通过</sub></td>
-  </tr>
-</table>
-
-```mermaid
-pie showData
-    title 批量 10 题解题验证结果（样例清洗修复后）
-    "一轮 AC" : 8
-    "多轮修复后 AC" : 2
-    "未通过" : 0
-```
-
-| 验证场景 | 输入 | 结果 |
+| 令牌 | 浅色 | 深色 |
 |---|---|---|
-| 官方登录自动关闭 | 浏览器完成登录并跳回主站 | Cookie 持久化 + 双重判活通过，弹窗自动关闭 |
-| 全量拉题与解析 | 7 个题目集 / 566 道题 | 564 道样例提取成功，老题括号说明自动清洗 |
-| AI 生成 + 沙箱 | 批量 10 道真实编程题 | 样例通过率 10/10（含 2 道多轮定向修复） |
-| 真实提交 + 判题 | 2 道编程题 | 均 `ACCEPTED`，10/10 分，用例详情解析正确 |
-| 判题回灌闭环 | 故意提交硬编码样例代码 | `WRONG_ANSWER` → 回灌真实失败用例 → 修复重提 `ACCEPTED` |
+| 页面底色 / 卡片表面 | `#F3F5F9` / `#FFFFFF` | `#0B0E14` / `#121722` |
+| 文字：主 / 次 / 弱 | `#0F172A` / `#505C72` / `#8793A8` | `#E9EDF5` / `#9AA6BC` / `#66728A` |
+| 强调色 / 柔和底 | `#4F46E5` / `#EEF0FF` | `#818CF8` / `#1E2542` |
+| 成功 / 警告 / 危险 / 信息 | `#0E9F6E` · `#C2710C` · `#DC3E42` · `#2563EB` | `#34D399` · `#FBBF24` · `#F87171` · `#60A5FA` |
+
+- **字体**：界面使用内置 **HarmonyOS Sans SC**（Regular / Medium / Bold 三字重，GB2312 + 符号子集，约 5.3 MB，随安装包分发；缺失时自动回退微软雅黑）；代码与日志使用 Cascadia Mono / Consolas。
+- **图标**：24×24 网格线性矢量图标，由 `QPainter` 直接绘制，任意 DPI 清晰，颜色跟随主题。
+- **窗口**：默认 **1920×1080 物理像素**（高 DPI 屏幕按缩放比换算逻辑尺寸并居中，例如 150% 缩放为 1280×720 逻辑像素）；无系统标题栏，顶部横栏可拖动、双击最大化、边缘八向缩放，Win11 下自动圆角。
 
 ---
 
-## 🚀 60 秒快速开始
+## 语言支持
 
-> 仅支持 Windows 10/11，Python 3.11–3.13。
+编译器列表**不是写死的**：每次切换题目集都会读取该题集 `problemSetConfig.compilers`，下拉框只展示平台实际开放的语言。当前实测覆盖 36 种：
+
+| 类别 | 编译器代码 |
+|---|---|
+| C 系 | `GCC` `GXX` `CLANG` `CLANGXX` `OBJC` |
+| JVM | `JAVAC` `KOTLIN` `SCALA` |
+| Python | `PYTHON3` `PYTHON2` `PYPY3` |
+| 系统级 | `GO` `RUST` `SWIFT` `DMD` |
+| 脚本 | `BASH` `AWK` `PERL` `PHP` `RUBY` `LUA` `LUAJIT` `RLANG` `OCTAVE` |
+| 函数式 / 其他 | `GHC` `OCAMLC` `RKT` `CLISP` `FPC` `VALAC` `VBNC` `FORTRAN` `MCS` `NODE` `ASM` `CAT` |
+
+---
+
+## 实测记录
+
+以下数据来自真实账号与真实 PTA 环境的联调运行：
+
+| 验证项 | 结果 |
+|---|---|
+| 官方数据同步 | 8 个题目集 · 644 道题 · 744 条官方提交记录，进度与完成度实时聚合 |
+| 真实解题与提交 | 7-82、7-83、7-88 等题目 1 轮样例 AC 后提交，判题 **Accepted · 10/10** |
+| 失败反馈闭环 | 故意提交错误代码 → **WA · 0/10**，判题面板优先展示 5 个失败用例 → 还原代码重提 **Accepted** |
+| 自动化回归 | **58 项** pytest 全部通过（协议解析、在线调试 / 提交、解题循环、同步、配置与 DPAPI、UI 外壳、版本管理） |
+| 界面验证 | 实机逐页截图核对：亮暗主题、四步引导、空态、Toast、确认框、异常框与三栏布局 |
+
+---
+
+## 快速开始
+
+### 直接下载（推荐）
+
+1. 前往 [Releases](https://github.com/Snowmelt-Luna/pta-ai-resolver/releases/latest) 下载 `PTA-AI-Resolver-v0.3.1.zip`（约 294 MB，已内置运行时与字体）。
+2. 解压后双击 `PTA-AI-Resolver.exe`（仅 Windows 10/11，无需 Python 环境）。
+3. 首次启动按四步引导完成：欢迎 → 登录 PTA → 配置模型 → 开始解题。
+
+### 从源码运行
 
 ```powershell
 git clone https://github.com/Snowmelt-Luna/pta-ai-resolver.git
@@ -196,13 +276,16 @@ pip install -r requirements.txt
 python main.py
 ```
 
-1. 独立无边框登录窗加载 `https://pintia.cn/auth/login`，完成官方登录后自动关闭并进入主界面。
-2. 启动即静默同步题目集、真实做题状态与提交历史；顶部横栏右侧随时可点同步状态查看进度。
-3. 「设置」选择服务商预设或自定义 OpenAI 兼容端点，填入 API Key（DPAPI 加密保存），可一键「测试连接」。
-4. 「工作台」看总体进度与「继续做题」；「题库」三栏作业：左侧筛选/多选/收藏，中间题面，右侧选语言（题集开放的 36 种编译器）→「解题」→「在线调试」→「提交到 PTA」。
-5. 「记录」查看判题历史（含用例详情）、统计看板与运行日志。
+> 需要 Python 3.11–3.13 与 Windows 10/11。
 
-### 打包为 Windows exe
+### 三步上手
+
+1. **登录 PTA** — 内置窗口加载 `https://pintia.cn/auth/login`，完成官方登录后自动关闭并静默同步题库与进度。
+2. **配置模型** — 进入「设置 → 模型与连接」，选择预设（DeepSeek / 通义千问 / Kimi / OpenAI）或填写自定义 OpenAI 兼容端点与模型，填入 API Key 后点击「测试连接」并保存。
+3. **开始解题** — 在「题库」选择题目与语言 → 点击「解题」自动生成并在 PTA 在线调试 → 通过后「提交到 PTA」；在「记录」查看判题历史与统计。
+
+<details>
+<summary><b>打包为 Windows 单文件 exe</b></summary>
 
 ```powershell
 pip install pyinstaller
@@ -213,88 +296,87 @@ pyinstaller --noconfirm --clean --windowed --onefile --name "PTA-AI-Resolver" `
   --hidden-import PyQt6.QtWebEngineWidgets --hidden-import PyQt6.QtWebEngineCore main.py
 ```
 
-推送 `v*` 标签时，GitHub Actions 会自动完成测试、打包与 Release 发布。
+</details>
 
 ---
 
-## 🎨 界面与交互
+## 安全与隐私
 
-无边框窗口 + 顶部横栏（品牌 / 四个页签 / 同步状态 / 账号 / 明暗切换 / 窗口控制），页面内全部自绘（设计令牌 `app/ui/theme/tokens.py`）。
-
-- **默认窗口尺寸 1920×1080**（自动适配当前屏幕可用区域并居中，最小 1100×690）。
-- **内置 HarmonyOS Sans SC**（Regular / Medium / Bold 三字重，GB2312 + 符号子集，约 5.3 MB），启动时注册；缺失时自动回退到 Microsoft YaHei UI。
-- **新手引导**：首次启动展示四步引导（欢迎 / 登录 PTA / 配置模型 / 解题与提交），完成后写入配置；可在「设置 → 外观与引导」或账号菜单重新观看。
-- **统一反馈体系**：自绘 `MessageBox`（信息 / 成功 / 警告 / 错误 / 确认，支持可复制的异常详情）与顶部居中 Toast，替代系统原生弹窗与默认 InfoBar。
-- **完善空态**：工作台、题库、记录、判题面板的空白场景均提供矢量图标 + 说明文字 + 下一步动作按钮（如「立即同步题库」「清空筛选」）。
-- **异常优雅处理**：全局捕获主线程与工作线程未处理异常 → 记录日志 → 弹出可复制详情的错误对话框，应用继续运行不崩溃。
-
-| 页面 | 能力 |
-|---|---|
-| **工作台** | 已通过 / 已尝试 / 待修正 / 今日提交四指标；继续学习（当前题目集 + 下一题一键进入）；全部题目集完成度；最近提交；批量运行队列 |
-| **题库** | 三栏工作区：① 题目列表（筛选胶囊 / 搜索 / 多选批量 / 收藏）② 题面（Markdown + 图片本地缓存）③ 代码编辑器（行号 / 高亮 / 草稿自动保存）+ 判题面板（状态、得分、用例表、失败差异、编译日志）；底部队列条 |
-| **记录** | 判题历史（点击看用例详情）/ 统计（4 指标 + 题目集完成度 + 近 7 天提交柱状图）/ 运行日志 |
-| **设置** | 模型与连接（预设 / Base URL / 模型 / API Key + 测试连接）、解题（默认语言 36 项 / 并发 / 轮次 / 调试超时 / 提交间隔）、外观（即时预览）、账号（登录状态 / 退出登录），吸底保存条 |
-
-> 界面效果图与可交互原型：`docs/mockups/ui-preview.html`（顶部页签可切换四页、主题按钮可切换亮暗），静态截图见 `docs/mockups/*.png`。
-
-**品牌与图标资产**
-
-| 资产 | 路径 | 用途 |
-|---|---|---|
-| 项目图标（SVG） | `docs/assets/logo.svg` | README 与文档品牌标识 |
-| 海报横幅（SVG） | `docs/assets/banner.svg` | README 顶部视觉海报 |
-| 应用图标（PNG 512²） | `app/resources/app.png` | 窗口标题栏与资源 |
-| Windows 图标（ICO 多尺寸） | `app/resources/app.ico` | exe 文件图标（16–256px） |
-| 界面字体（TTF ×3） | `app/resources/fonts/` | HarmonyOS Sans SC Regular / Medium / Bold 与许可说明 |
-
-运行 `python tools/build_icons.py` 可从 `logo.svg` 一键重建 PNG 与 ICO。
+- **凭据不落明文**：Cookie 与 API Key 经 Windows DPAPI（绑定当前用户账户）加密保存于 `%LOCALAPPDATA%\PTA AI Resolver\secrets.bin`，不进入项目目录与 Git。
+- **流量隔离**：PTA 请求强制直连（`trust_env=False`），AI 请求跟随系统代理（`trust_env=True`），国内平台与海外端点互不干扰。
+- **验证不污染记录**：在线调试使用官方不计分通道，不写入提交记录、不影响平台成绩。
+- **交卷不可逆保护**：应用内不提供交卷入口，避免误操作；需要交卷请前往 PTA 官网确认。
+- **本地优先**：题目缓存、提交记录、草稿与统计全部保存在本机 SQLite；除 AI 请求外不上传任何数据。
+- **可诊断**：全局异常钩子与滚动日志 `app.log` 保留完整现场，错误弹窗支持一键复制。
 
 ---
 
-## 🗺 里程碑路线图
+## 项目结构
 
-```mermaid
-gantt
-    title 开发里程碑
-    dateFormat  YYYY-MM-DD
-    axisFormat  %m-%d
-    section 基座
-    M0 脚手架与 Fluent 窗口      :done, m0, 2026-12-26, 1d
-    M1 官方登录与协议层          :done, m1, after m0, 1d
-    section 核心闭环
-    M3 AI 解题与 Windows 沙箱    :done, m3, after m1, 1d
-    M4 提交器与判题门禁          :done, m4, after m3, 1d
-    section 体验与交付
-    M5 判题回灌与界面拓展        :done, m5, after m4, 1d
-    M6 GitHub Actions 自动 Release :active, m6, after m5, 1d
+```text
+app/
+├── ui/
+│   ├── main_window.py        # 无边框外壳 · 顶部横栏 · 引导 / 异常弹窗编排
+│   ├── window_geometry.py    # 默认 1920×1080（按屏幕 DPR 换算）居中
+│   ├── interface/            # workbench · solver · records · settings
+│   ├── widgets/              # components · glyphs · message_box · toast · onboarding
+│   │                         # code_editor · statement_view · judge_panel · login_dialog
+│   └── theme/                # tokens · fonts · theme_manager · native
+├── core/
+│   ├── pta/                  # client · runner · sync · session · login · compilers · models
+│   ├── solver/               # provider · prompts · loop
+│   └── coordinator.py · task_queue.py · tasks.py · sync_worker.py · events.py
+├── infra/                    # config · db · secure_store · logger · errors
+└── resources/                # app.ico · app.png · fonts/HarmonyOS_Sans_SC_*
+tests/                        # 58 项 pytest（协议 / 解题 / 同步 / UI / 版本）
+docs/                         # 架构 · 协议 · 使用指南 · 开发指南 · 效果图 · 截图
 ```
 
 ---
 
-## 🛡 安全与隐私
+## 测试与交付
 
-- **凭据不落明文**：Cookie 与 API Key 经 Windows DPAPI（用户账户绑定）加密保存于 `%LOCALAPPDATA%`，不进入项目目录与 Git。
-- **国内/海外流量隔离**：PTA 客户端 `trust_env=False` 强制直连，AI 请求跟随系统代理，互不干扰。
-- **沙箱隔离**：AST 静态审查拦截危险模块与魔法属性；Win32 Job Object 限制内存并在关闭时终止进程树。
-- **交卷不可逆保护**：默认半自动，交卷始终弹窗二次确认；客观题交卷前不可自查的副作用会在界面明示。
+- **单元测试**：`python -m pytest -q` 运行 58 项测试；`tests/conftest.py` 将数据目录与数据库重定向到临时目录，测试不接触真实账号数据。
+- **实机验证**：真实窗口逐页截图，覆盖亮暗主题、新手引导、空态、Toast、确认框、异常框与标题栏按钮单击 / 最大化 / 最小化 / 关闭。
+- **持续交付**：推送 `v*` 标签触发 GitHub Actions：校验 tag 与 `app/__init__.py` 的 `__version__` 一致 → 安装依赖 → 运行测试 → PyInstaller 单文件构建（含字体）→ 打包 zip → 发布 GitHub Release。
+- **版本单一来源**：`app/__init__.py` 的 `__version__` 同时驱动顶栏品牌、新手引导卡片与 `pyproject.toml` 动态版本，发版只需改一处。
 
 ---
 
-## 📚 文档索引
+## 文档
 
 | 文档 | 内容 |
 |---|---|
-| [架构设计](docs/ARCHITECTURE.md) | 分层架构、线程模型、数据流与关键设计决策 |
-| [PTA 协议手册](docs/PTA_PROTOCOL.md) | 实测接口、题型 payload、提交语义与风控要点 |
-| [用户使用手册](docs/USER_GUIDE.md) | 安装、登录、配置、解题、提交、回灌与常见问题 |
-| [开发与发布指南](docs/DEVELOPMENT.md) | 目录结构、测试、打包、CI/CD 与扩展方式 |
+| [架构设计](docs/ARCHITECTURE.md) | 分层架构、线程模型、数据流、设计系统与异常处理 |
+| [PTA 协议手册](docs/PTA_PROTOCOL.md) | 实测接口、题型 payload、在线调试与提交语义、风控要点 |
+| [用户使用手册](docs/USER_GUIDE.md) | 安装、登录、配置、解题、提交、引导与常见问题 |
+| [开发与发布指南](docs/DEVELOPMENT.md) | 目录结构、测试、UI 约定、打包、CI/CD 与扩展方式 |
+| [可交互原型](docs/mockups/ui-preview.html) | 纯静态高保真原型（四页切换 + 亮暗主题） |
 
 ---
 
-## 📄 许可
+## 路线图
 
-本项目采用 [GPL-3.0](LICENSE) 开源，与 PyQt6、PyQt6-Fluent-Widgets 授权一致。仅供学习与个人自用，请遵守所在平台的使用规范。
+- [x] 官方登录、题目同步、PTA 在线调试与判题闭环
+- [x] 三栏题库、批量并发队列、收藏筛选、统计看板
+- [x] 自绘设计系统、亮暗主题、HarmonyOS Sans、新手引导、统一反馈与异常保护
+- [x] GitHub Actions 自动测试、构建与 Release（含版本一致性校验）
+- [ ] 应用内更新检查与版本提示
+- [ ] 更多题型支持（SQL 编程、主观题）
+- [ ] 错题本导出与复习计划
+
+---
+
+## 致谢与许可
+
+本项目采用 [GPL-3.0](LICENSE) 开源，与 PyQt6 等依赖的授权保持一致。仅供学习与个人自用，请遵守所在平台的使用规范。
+
+- 界面字体：[HarmonyOS Sans SC](app/resources/fonts/LICENSE-HarmonyOS-Sans.txt)（Huawei Device Co., Ltd.，许可允许免费商用，随项目附带许可原文）
+- 桌面框架：[PyQt6](https://www.riverbankcomputing.com/software/pyqt/) · [PyQt6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets) · QtWebEngine
+- 网络与数据：[httpx](https://www.python-httpx.org/) · [pydantic](https://docs.pydantic.dev/)
 
 <div align="center">
-  <sub>Built with PyQt6 · PyQt6-Fluent-Widgets · QtWebEngine · httpx · pydantic · pywin32</sub>
+  <br/>
+  <b>如果这个项目对你有帮助，欢迎点一个 Star 支持持续更新。</b><br/>
+  <sub>PTA AI Resolver · v0.3.1 · Built with PyQt6 &amp; HarmonyOS Sans SC</sub>
 </div>

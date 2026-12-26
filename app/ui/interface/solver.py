@@ -1346,3 +1346,16 @@ class SolverPage(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._sync_chip_height()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        # The initial selection happens before the page has a real size, so the
+        # list could not scroll to it yet; do it once the page is actually shown.
+        QTimer.singleShot(0, self._ensure_current_visible)
+
+    def _ensure_current_visible(self) -> None:
+        if self._current is None:
+            return
+        row = self._rows.get(self._current.id)
+        if row is not None and self._visible:
+            self.list_scroll.ensureWidgetVisible(row, 0, 28)

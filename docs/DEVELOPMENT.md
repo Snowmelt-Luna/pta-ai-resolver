@@ -14,7 +14,7 @@
 app/
 ├── ui/
 │   ├── main_window.py      # 无边框外壳 + 顶部横栏 + 页面装配 + 登录/同步/引导/异常弹窗编排
-│   ├── window_geometry.py  # 默认 1920×1080 窗口尺寸（按屏幕可用区夹取并居中）
+│   ├── window_geometry.py  # 默认 1920×1080 物理像素（按 DPR 换算逻辑尺寸并居中）
 │   ├── interface/          # workbench.py · solver.py · records.py · settings.py
 │   ├── widgets/            # components · code_editor · statement_view · judge_panel · login_dialog · flow_layout
 │   │                       # glyphs（矢量图标）· toast · message_box · onboarding
@@ -43,7 +43,7 @@ python -m pytest -q            # 52 项，覆盖协议解析、在线调试/提�
 - `tests/conftest.py` 用 autouse fixture 把 `data_dir / db_path` 重定向到临时目录，**单测不会读写真实数据库与配置**。
 - `tests/test_runner_sync.py` / `test_protocol.py` 用 `httpx.MockTransport` 构造官方响应，不依赖网络。
 - 不要写死真实题目集/账号；需要手工联调时写临时脚本放 `%TEMP%`，验证完删除。
-- `tests/test_ui_polish.py` 以 `QT_QPA_PLATFORM=offscreen` 覆盖：默认 1920×1080 尺寸计算、字体加载、`EmptyState`、`MessageBox`、Toast 自动清理、新手引导翻页、异常钩子转发。
+- `tests/test_ui_polish.py` 以 `QT_QPA_PLATFORM=offscreen` 覆盖：默认 1920×1080 物理像素换算（100% / 125% / 150% / 200% DPI）、字体加载、`EmptyState`、`MessageBox`、Toast 自动清理、新手引导翻页、异常钩子转发、顶栏标题栏按钮单击生效与拖拽事件隔离。
 
 ## 4. UI 开发约定（踩过的坑）
 
@@ -61,6 +61,7 @@ python -m pytest -q            # 52 项，覆盖协议解析、在线调试/提�
 12. **弹窗与提示**：原生 `QMessageBox` / qfluentwidgets `InfoBar` 已全面替换为 `widgets/message_box.py:MessageBox` 与 `widgets/toast.py:toast`；确认类操作统一 `MessageBox.confirm(...)`，破坏性操作传 `danger=True`。
 13. **图标**：`widgets/glyphs.py:paint_glyph` 在 24×24 坐标系绘制线性图标，`GlyphIcon` / `IconBadge` 直接跟随主题色；新增图标只需加一个分支。内置字体不含 `✓` `✗`，界面文本使用 `√` `×` `●` `○` 等已覆盖字形。
 14. **全局异常**：`main.py` 在窗口创建后 `install_exception_hooks(window._on_unhandled_error)`；`sys.excepthook` 与 `threading.excepthook` 都经 Qt 信号回到 UI 线程，去重后弹出 `MessageBox.error`；后台回调异常走 `errors.report_exception(exc, context)`。
+15. **顶栏自绘控件的点击**：放在 `TopBar` 里的自定义 `QWidget`（标题栏按钮、账号、主题切换、同步胶囊）必须在 `mousePressEvent` 里 `event.accept()`——默认 `QWidget` 忽略按压会冒泡到 `TopBar.mousePressEvent`，触发 `startSystemMove()` 原生拖动循环并吞掉 `mouseReleaseEvent`，表现为「单击无效、双击反而最大化」。同时在 `mouseDoubleClickEvent` 中置位 `_suppress_release` 吞掉双击后的第二次 release，避免动作触发两次。
 
 ## 5. 效果图
 

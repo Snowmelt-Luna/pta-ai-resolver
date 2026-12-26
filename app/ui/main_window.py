@@ -81,6 +81,7 @@ class WindowButton(QWidget):
         super().__init__(parent)
         self.kind = kind
         self._hover = False
+        self._suppress_release = False
         self.setFixedSize(36, 30)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
@@ -101,8 +102,29 @@ class WindowButton(QWidget):
         self.update()
         super().leaveEvent(event)
 
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        # Accept the press here: an ignored press bubbles up to TopBar, which
+        # starts a native window-move loop that swallows the release (so a
+        # single click was lost and only a double click seemed to work).
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self._suppress_release = False
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._suppress_release = True
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            if self._suppress_release:
+                self._suppress_release = False
+                event.accept()
+                return
             self.clicked.emit()
             event.accept()
             return
@@ -143,6 +165,7 @@ class AccountButton(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._hover = False
+        self._suppress_release = False
         self.setFixedHeight(32)
         self.setMinimumWidth(120)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -172,8 +195,26 @@ class AccountButton(QWidget):
         self.update()
         super().leaveEvent(event)
 
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self._suppress_release = False
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._suppress_release = True
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            if self._suppress_release:
+                self._suppress_release = False
+                event.accept()
+                return
             self.clicked.emit()
             event.accept()
             return
@@ -210,6 +251,7 @@ class ThemeToggle(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._hover = False
+        self._suppress_release = False
         self.setFixedSize(34, 32)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
@@ -225,8 +267,26 @@ class ThemeToggle(QWidget):
         self.update()
         super().leaveEvent(event)
 
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self._suppress_release = False
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._suppress_release = True
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            if self._suppress_release:
+                self._suppress_release = False
+                event.accept()
+                return
             self.clicked.emit()
             event.accept()
             return
@@ -250,6 +310,45 @@ class ThemeToggle(QWidget):
         painter.setBrush(color)
         painter.drawPie(circle, 90 * 16, 180 * 16)
         painter.end()
+
+
+class SyncPill(QFrame):
+    """Clickable sync-status capsule (accepts its own press so TopBar does not drag)."""
+
+    clicked = pyqtSignal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._suppress_release = False
+        self.setObjectName("syncPill")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setFixedHeight(28)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self._suppress_release = False
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._suppress_release = True
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            if self._suppress_release:
+                self._suppress_release = False
+                event.accept()
+                return
+            self.clicked.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class TopBar(QWidget):
@@ -302,11 +401,7 @@ class TopBar(QWidget):
         layout.addLayout(tabs_layout)
         layout.addStretch(1)
 
-        self.sync_pill = QFrame(self)
-        self.sync_pill.setObjectName("syncPill")
-        self.sync_pill.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.sync_pill.setFixedHeight(28)
-        self.sync_pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sync_pill = SyncPill(self)
         sync_layout = QHBoxLayout(self.sync_pill)
         sync_layout.setContentsMargins(10, 0, 10, 0)
         sync_layout.setSpacing(5)
@@ -314,7 +409,7 @@ class TopBar(QWidget):
         self.sync_text = QLabel("未登录", self.sync_pill)
         sync_layout.addWidget(self.sync_dot)
         sync_layout.addWidget(self.sync_text)
-        self.sync_pill.mouseReleaseEvent = self._on_sync_clicked  # type: ignore[method-assign]
+        self.sync_pill.clicked.connect(self.sync_clicked.emit)
         layout.addWidget(self.sync_pill)
         layout.addSpacing(10)
 
@@ -341,10 +436,6 @@ class TopBar(QWidget):
             layout.addWidget(button)
 
     # ------------------------------------------------------------- behaviour
-    def _on_sync_clicked(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.sync_clicked.emit()
-
     def _open_account_menu(self) -> None:
         pal = palette()
         menu = QMenu(self)
@@ -493,7 +584,6 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("PTA AI Resolver")
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
-        self.setMinimumSize(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
         self._apply_default_geometry()
 
         self._root = QWidget(self)
@@ -530,13 +620,19 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self._layout_grips)
 
     def _apply_default_geometry(self) -> None:
-        """Prefer a 1920x1080 window, clamped to the usable desktop and centered."""
+        """Default window = 1920x1080 device pixels (logical size follows the screen DPR)."""
         screen = QApplication.primaryScreen()
         if screen is None:
+            self.setMinimumSize(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
             self.resize(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)
             return
         available = screen.availableGeometry()
-        width, height = default_window_size(available.width(), available.height())
+        width, height = default_window_size(
+            available.width(), available.height(), screen.devicePixelRatio()
+        )
+        # Never let the minimum-size constraint override the 1920x1080 default on
+        # high-DPI screens where the logical size is smaller.
+        self.setMinimumSize(min(MIN_WINDOW_WIDTH, width), min(MIN_WINDOW_HEIGHT, height))
         self.resize(width, height)
         x, y = centered_position(
             available.x(), available.y(), available.width(), available.height(), width, height

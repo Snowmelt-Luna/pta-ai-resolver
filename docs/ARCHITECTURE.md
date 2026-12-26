@@ -13,7 +13,7 @@
 ┌────────────────────────────────────────────────────────────────┐
 │ 表现层 app/ui                                                   │
 │  main_window.py   无边框 QMainWindow + 顶部横栏 + 引导/异常弹窗  │
-│  window_geometry  默认 1920×1080 尺寸计算（按屏幕可用区夹取）    │
+│  window_geometry  默认 1920×1080 物理像素（按 DPR 换算并居中）   │
 │  interface/       workbench · solver · records · settings       │
 │  widgets/         components · glyphs · message_box · toast ·   │
 │                   onboarding · code_editor · statement_view ·   │
@@ -62,7 +62,7 @@
 | `app/ui/widgets/toast.py` | `ToastHost` 窗口级浮层 + `toast()`：顶部居中堆叠、悬停暂停、自动淡出，替代 `InfoBar` |
 | `app/ui/widgets/onboarding.py` | 四步新手引导覆盖层（品牌渐变侧栏 + 步骤页 + 圆点指示），`settings.onboarding_done` 持久化 |
 | `app/ui/theme/fonts.py` | 加载 `app/resources/fonts` 下三字重 HarmonyOS Sans SC，失败时回退系统字体；`app_font()` 全局默认字体 |
-| `app/ui/window_geometry.py` | `default_window_size()` / `centered_position()`：优先 1920×1080，按屏幕可用区夹取并居中 |
+| `app/ui/window_geometry.py` | `logical_default_size()` / `default_window_size()` / `centered_position()`：默认窗口 1920×1080 物理像素，按屏幕 DPR 换算为逻辑尺寸，再夹取到可用区并居中 |
 | `app/infra/errors.py` | `install_exception_hooks()` 接管 `sys.excepthook` 与 `threading.excepthook`，Qt 信号回 UI 线程；`report_exception()` 供后台回调使用 |
 | `app/core/pta/runner.py` | `debug()`（`customTestData` + `custom_test_data_submission=true`）、`submit()`、`submit_objective()`、判题轮询与落库 |
 | `app/core/pta/sync.py` | `sync_problem_sets / sync_problems / refresh_statuses / sync_submissions / sync_all`；`load_progress / load_all_progress / overall_progress / filter_problems` |
@@ -111,7 +111,8 @@ SQLite problems.problem_status  ──▶  load_all_progress()  ──▶  工�
 - **空态**：`EmptyState(title, hint, action_text, parent, icon=, tone=, compact=, action=)` 统一图标 + 标题 + 说明 + 动作按钮，支持 `set_message()/set_action()` 复用；工作台（未同步/无提交/队列空闲）、题库（无题目集/无匹配/未缓存题面）、记录（无历史/无统计/无日志）与判题面板全部使用。
 - **弹窗与提示**：`MessageBox.info/success/warning/error/confirm` 为唯一模态对话框；`toast()` 挂载在窗口级 `ToastHost` 上，自动随窗口尺寸调整。
 - **新手引导**：`MainWindow._startup()` 检查 `settings.onboarding_done`，首次启动先展示 `OnboardingDialog`（覆盖主窗口的半透明遮罩 + 居中卡片），结束后再走登录/同步流程；设置页与账号菜单可随时重新打开。
-- **默认尺寸**：`MainWindow._apply_default_geometry()` 调用 `default_window_size(屏幕可用宽高)`，在 1920×1080 及以上环境即 1920×1080，小屏自动夹取并居中。
+- **默认尺寸**：`MainWindow._apply_default_geometry()` 以 1920×1080 **物理像素**为默认窗口尺寸：100% 缩放即 1920×1080 逻辑像素，150% 缩放为 1280×720 逻辑像素（渲染结果正好 1920×1080 像素），并居中、按可用区夹取；最小尺寸随逻辑默认尺寸自动下调，避免高 DPI 下被最小尺寸顶大。
+- **顶栏交互**：`WindowButton` / `AccountButton` / `ThemeToggle` / `SyncPill` 在 `mousePressEvent` 中显式 `accept()`，避免按压事件冒泡到 `TopBar.mousePressEvent` 触发 `startSystemMove()` 吞掉 release（曾导致标题栏按钮必须双击才生效、双击反而最大化）；同时拦截双击后的第二次 release，保证双击不会重复触发动作。品牌区与空白处仍冒泡到 `TopBar`，可拖动窗口、双击最大化。
 - **异常处理**：`main.py` 创建主窗口后安装全局异常钩子；未捕获异常经 `_ErrorBridge`（跨线程队列连接）进入 `MainWindow._on_unhandled_error`，去重后弹出 `MessageBox.error`（含可滚动 traceback 与「复制错误信息」），主窗口继续运行；启动阶段失败走 `show_fatal_error()` 并写入 `app.log`。
 
 ## 8. 已知取舍
