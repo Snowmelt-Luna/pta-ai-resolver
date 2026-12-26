@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+
+# Build / packaging
+build/
+dist/
+*.spec
+*.egg-info/
+
+# Runtime state (never commit credentials or local data)
+data/
+*.db
+*.db-wal
+*.db-shm
+secrets.bin
+config.json
+*.log
+
+# Qt / IDE
+.qt_for_python/
+.idea/
+.vscode/
+.DS_Store
+
+# Project data & test cache (never publish)
+.workbuddy/
+.pytest_cache/
+*.miora

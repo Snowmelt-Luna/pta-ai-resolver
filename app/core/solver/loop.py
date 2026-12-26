@@ -1,0 +1,136 @@
+"""Generate -> static audit -> sandbox verify -> feedback loop."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.core.pta.models import OBJECTIVE_TYPES, Problem
+from app.core.sandbox.ast_guard import SecurityViolationError, audit
+from app.core.sandbox.win_runner import SandboxRunner
+from app.core.solver.provider import CloudProvider, ProviderError, extract_json
+from app.core.solver.prompts import (
+    SYSTEM_OBJECTIVE,
+    SYSTEM_PROGRAMMING,
+    format_feedback,
+    objective_payload,
+    objective_prompt,
+    programming_prompt,
+)
+from app.infra.logger import logger
+
+
+@dataclass
+class SolveResult:
+    problem_id: str
+    ok: bool
+    status: str
+    payload: dict[str, Any] = field(default_factory=dict)
+    code: str = ""
+    attempts: int = 0
+    detail: str = ""
+
+
+class SolverLoop:
+    def __init__(self, provider: CloudProvider, runner: SandboxRunner, max_fix_rounds: int = 3) -> None:
+        self.provider = provider
+        self.runner = runner
+        self.max_fix_rounds = max_fix_rounds
+
+    def solve(self, problem: Problem) -> SolveResult:
+        if problem.problem_type in OBJECTIVE_TYPES:
+            return self._solve_objective(problem)
+        return self._solve_programming(problem)
+
+    def _solve_objective(self, problem: Problem) -> SolveResult:
+        try:
+            raw = self.provider.chat(SYSTEM_OBJECTIVE, objective_prompt(problem))
+            data = extract_json(raw)
+        except ProviderError as exc:
+            return SolveResult(problem.id, False, "PROVIDER_ERROR", detail=str(exc))
+
+        answers = data.get("answers")
+        if answers is None and "answer" in data:
+            answers = [data["answer"]]
+        if not isinstance(answers, list) or not answers:
+            return SolveResult(problem.id, False, "BAD_FORMAT", detail="模型未返回 answers 数组")
+
+        flat: list[str] = []
+        for item in answers:
+            if isinstance(item, list):
+                flat.extend(str(x) for x in item)
+            else:
+                flat.append(str(item))
+
+        try:
+            payload = objective_payload(problem.problem_type, flat)
+        except (IndexError, ValueError) as exc:
+            return SolveResult(problem.id, False, "BAD_FORMAT", detail=str(exc))
+
+        return SolveResult(
+            problem.id, True, "GENERATED", payload=payload, attempts=1,
+            detail="客观题交卷前无法自查对错，结果仅供参考",
+        )
+
+    def _solve_programming(self, problem: Problem) -> SolveResult:
+        return self._verify_loop(problem, [], "")
+
+    def repair(self, problem: Problem, previous_code: str, feedback: list[str]) -> SolveResult:
+        """Repair an existing solution using judge feedback and re-verify locally."""
+        return self._verify_loop(problem, list(feedback), previous_code)
+
+    def _verify_loop(
+        self,
+        problem: Problem,
+        feedback: list[str],
+        previous_code: str = "",
+    ) -> SolveResult:
+        last_detail = ""
+
+        for round_no in range(1, self.max_fix_rounds + 1):
+            prompt = programming_prompt(problem, feedback)
+            if round_no == 1 and previous_code:
+                prompt = programming_prompt(problem, feedback + [f"上一版代码：\n{previous_code}"])
+            try:
+                raw = self.provider.chat(SYSTEM_PROGRAMMING, prompt)
+                data = extract_json(raw)
+            except ProviderError as exc:
+                return SolveResult(problem.id, False, "PROVIDER_ERROR", attempts=round_no, detail=str(exc))
+
+            code = str(data.get("code") or "").strip()
+            language = str(data.get("language") or "PYTHON3").upper()
+            if not code:
+                feedback.append("上一轮未返回有效代码，请只输出含 code 字段的 JSON。")
+                continue
+
+            try:
+                audit(code)
+            except SecurityViolationError as exc:
+                feedback.append(f"静态安全审查未通过：{exc}，请改用纯标准库算法实现。")
+                last_detail = str(exc)
+                continue
+
+            if not problem.samples:
+                logger.info("题目 %s 无题面样例，仅完成静态审查", problem.id)
+                return SolveResult(
+                    problem.id, True, "UNVERIFIED", code=code, attempts=round_no,
+                    payload={"program": code, "compiler": language},
+                    detail="无题面样例，未做本地验证",
+                )
+
+            results = self.runner.run_samples(code, problem.samples, language)
+            failed = [r for r in results if r.status != "AC"]
+            if not failed:
+                return SolveResult(
+                    problem.id, True, "AC", code=code, attempts=round_no,
+                    payload={"program": code, "compiler": language},
+                    detail=f"全部 {len(results)} 个样例通过",
+                )
+
+            last_detail = f"第 {round_no} 轮：{len(failed)}/{len(results)} 个样例失败"
+            feedback = format_feedback(problem.samples, results)
+            logger.info("题目 %s %s", problem.id, last_detail)
+
+        return SolveResult(
+            problem.id, False, "SAMPLE_FAILED", attempts=self.max_fix_rounds, detail=last_detail,
+        )

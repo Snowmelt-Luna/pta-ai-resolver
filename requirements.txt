@@ -1,0 +1,13 @@
+# PTA AI Resolver — Windows desktop runtime dependencies
+# PyQt6 6.11.x 是 PyQt6-Fluent-Widgets 1.11.3 的验证兼容范围（PyQt6-Qt6 < 6.12.0）
+PyQt6>=6.11,<6.12
+PyQt6-WebEngine>=6.11,<6.12
+PyQt6-Fluent-Widgets[full]>=1.11.3,<2
+httpx>=0.27,<1
+pydantic>=2.10,<3
+
+# Development / build
+pytest>=8,<10
+pytest-qt>=4.5,<5
+pyinstaller>=6.10,<7
+ruff>=0.8
