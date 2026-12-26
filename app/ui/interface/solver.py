@@ -545,7 +545,22 @@ class SolverPage(QWidget):
             self.chip_flow.addWidget(chip)
             self.chips.append(chip)
         lv.addWidget(self.chips_widget)
-        lv.addSpacing(8)
+        lv.addSpacing(6)
+        self.select_bar = QWidget(self.left)
+        select_layout = QHBoxLayout(self.select_bar)
+        select_layout.setContentsMargins(2, 0, 2, 0)
+        select_layout.setSpacing(6)
+        self.select_all_button = FlatButton("全选", "ghost", self.select_bar, small=True)
+        self.select_none_button = FlatButton("取消全选", "ghost", self.select_bar, small=True)
+        self.select_summary = QLabel("已选 0 / 可见 0", self.select_bar)
+        self.select_all_button.clicked.connect(self._select_all_visible)
+        self.select_none_button.clicked.connect(self._clear_checked)
+        select_layout.addWidget(self.select_all_button)
+        select_layout.addWidget(self.select_none_button)
+        select_layout.addStretch(1)
+        select_layout.addWidget(self.select_summary)
+        lv.addWidget(self.select_bar)
+        lv.addSpacing(6)
 
         self.list_scroll = PageScroll(self.left, margins=(0, 0, 4, 0), spacing=2)
         self.list_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -749,6 +764,7 @@ class SolverPage(QWidget):
         style_label(self.progress_text, color=pal.text_secondary, size=12)
         style_label(self.sync_hint, color=pal.text_tertiary, size=11)
         style_label(self.batch_selected, color=pal.accent, size=12, weight=600)
+        style_label(self.select_summary, color=pal.text_tertiary, size=11)
         style_label(self.queue_text, color=pal.accent, size=12, weight=600)
         style_label(self.queue_items, color=pal.text_secondary, size=12)
         refresh_children(self)
@@ -1031,10 +1047,20 @@ class SolverPage(QWidget):
         if self._filter == "starred":
             self._apply_filter()
 
+    def _select_all_visible(self) -> None:
+        self._checked.update(problem.id for problem in self._visible)
+        for row in self._rows.values():
+            row.set_checked(row.problem.id in self._checked)
+        self._update_selection_bar()
+
     def _update_selection_bar(self) -> None:
         count = len(self._checked)
+        visible = len(self._visible)
         self.batch_bar.setVisible(count > 0)
         self.batch_selected.setText(f"已选 {count} 题")
+        self.select_summary.setText(f"已选 {count} / 可见 {visible}")
+        self.select_all_button.setEnabled(bool(self._visible) and count < visible)
+        self.select_none_button.setEnabled(count > 0)
         self._update_actions()
 
     # --------------------------------------------------------------- header UI

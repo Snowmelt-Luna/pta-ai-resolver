@@ -7,7 +7,6 @@ import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import pytest  # noqa: E402
 from PyQt6.QtGui import QFontDatabase  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QWidget  # noqa: E402
 
@@ -27,14 +26,6 @@ from app.ui.window_geometry import (  # noqa: E402
     default_window_size,
     logical_default_size,
 )
-
-
-@pytest.fixture(scope="module")
-def qapp():
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication(sys.argv[:1])
-    yield app
 
 
 def test_default_window_size_prefers_1920x1080() -> None:

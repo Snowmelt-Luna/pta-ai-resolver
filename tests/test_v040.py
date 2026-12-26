@@ -280,3 +280,51 @@ def test_bundle_verifier_supports_internal_layout(tmp_path):
         (qt / rel).parent.mkdir(parents=True, exist_ok=True)
         (qt / rel).touch()
     assert verify(root) == []
+
+
+def test_select_all_visible_respects_filter(qapp):
+    from app.core.coordinator import TaskCoordinator
+    from app.core.pta.client import PtaClient
+    from app.core.pta.runner import PtaRunner
+    from app.ui.interface.solver import SolverPage
+
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO problem_sets (id, title, exam_id, status) VALUES ('ps-1', '集合', 'ex-1', 'PROCESSING')"
+        )
+        conn.executemany(
+            "INSERT INTO problems (id, problem_set_id, title, problem_status) VALUES (?, 'ps-1', ?, ?)",
+            [
+                ("p-1", "题1", "PROBLEM_ACCEPTED"),
+                ("p-2", "题2", "PROBLEM_WRONG_ANSWER"),
+                ("p-3", "题3", "PROBLEM_NO_ANSWER"),
+            ],
+        )
+    s = Settings()
+    session = SessionKeeper(s, secrets=_StubSecrets())
+    coord = TaskCoordinator(s, session)
+    client = PtaClient(session)
+    runner = PtaRunner(client)
+    page = SolverPage(s, coord, runner, client)
+    try:
+        page.set_combo.blockSignals(True)
+        page.set_combo.setCurrentIndex(page.set_combo.findData("ps-1"))
+        page.set_combo.blockSignals(False)
+        page._load_set("ps-1")
+        page._on_filter("wrong")
+        assert [p.id for p in page._visible] == ["p-2"]
+        page.select_all_button.click()
+        assert page._checked == {"p-2"}
+        assert page._rows["p-2"]._checked is True
+        assert set(page._rows) == {"p-2"}
+        assert page.select_all_button.isEnabled() is False
+        page.select_none_button.click()
+        assert page._checked == set()
+        assert page.batch_bar.isHidden() is True
+        page._on_filter("all")
+        page.select_all_button.click()
+        assert page._checked == {"p-1", "p-2", "p-3"}
+    finally:
+        page.close()
+        page.deleteLater()
+        session.client.close()
