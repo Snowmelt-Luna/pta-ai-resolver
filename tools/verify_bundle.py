@@ -2,6 +2,7 @@
 
 Usage: python tools/verify_bundle.py dist/PTA-AI-Resolver
 Exits non-zero when a required Qt WebEngine or application resource is missing.
+Supports PyInstaller 6.10+ ``_internal`` layout as well as flat one-folder builds.
 """
 
 from __future__ import annotations
@@ -29,10 +30,13 @@ REQUIRED_APP = (
 
 def verify(root: Path) -> list[str]:
     missing: list[str] = []
+    internal = root / "_internal"
+    resource_root = internal if internal.is_dir() else root
     for rel in REQUIRED_APP:
-        if not (root / rel).is_file():
+        candidate = root / rel if rel == "PTA-AI-Resolver.exe" else resource_root / rel
+        if not candidate.is_file():
             missing.append(rel)
-    roots = [root / "PyQt6" / "Qt6", root / "Qt6", root]
+    roots = [resource_root / "PyQt6" / "Qt6", resource_root / "Qt6", resource_root]
     qt = next((candidate for candidate in roots if (candidate / "bin").is_dir()), roots[0])
     for rel in REQUIRED_QT:
         if not (qt / rel).is_file():

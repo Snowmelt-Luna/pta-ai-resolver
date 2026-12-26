@@ -20,17 +20,23 @@ from app.ui.widgets.components import refresh_font_stack
 from app.ui.widgets.message_box import show_fatal_error
 
 
-def resource_path(name: str) -> Path:
-    """Resolve bundled resources both in source checkout and PyInstaller onefile."""
+def bundle_root() -> Path:
+    """Resolve the root of bundled resources for both frozen and source runs."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-    return base / "app" / "resources" / name
+    internal = base / "_internal"
+    return internal if internal.is_dir() else base
+
+
+def resource_path(name: str) -> Path:
+    """Resolve bundled resources both in source checkout and PyInstaller builds."""
+    return bundle_root() / "app" / "resources" / name
 
 
 def _configure_frozen_qt() -> None:
     """Point Qt WebEngine at bundled resources for one-folder Windows builds."""
     if not getattr(sys, "frozen", False):
         return
-    base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    base = bundle_root()
     roots = [base / "PyQt6" / "Qt6", base / "Qt6", base]
     qt = next((candidate for candidate in roots if (candidate / "bin").is_dir()), roots[0])
     candidates = {

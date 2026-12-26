@@ -32,7 +32,9 @@ def fonts_dir() -> Path:
     """Directory holding the bundled font files (source checkout and PyInstaller)."""
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
-        return Path(meipass) / "app" / "resources" / "fonts"
+        base = Path(meipass)
+        internal = base / "_internal"
+        return (internal if internal.is_dir() else base) / "app" / "resources" / "fonts"
     return Path(__file__).resolve().parents[2] / "resources" / "fonts"
 
 

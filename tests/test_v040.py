@@ -250,3 +250,33 @@ def test_bundle_verifier_detects_missing_resources(tmp_path):
     missing = verify(tmp_path)
     assert "PTA-AI-Resolver.exe" in missing
     assert any("QtWebEngineProcess.exe" in item for item in missing)
+
+
+def test_bundle_verifier_supports_internal_layout(tmp_path):
+    from tools.verify_bundle import verify
+
+    root = tmp_path / "PTA-AI-Resolver"
+    internal = root / "_internal"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "PTA-AI-Resolver.exe").touch()
+    for rel in (
+        "app/resources/app.png",
+        "app/resources/fonts/HarmonyOS_Sans_SC_Regular.ttf",
+        "app/resources/fonts/HarmonyOS_Sans_SC_Medium.ttf",
+        "app/resources/fonts/HarmonyOS_Sans_SC_Bold.ttf",
+    ):
+        (internal / rel).parent.mkdir(parents=True, exist_ok=True)
+        (internal / rel).touch()
+    qt = internal / "PyQt6" / "Qt6"
+    for rel in (
+        "bin/Qt6WebEngineCore.dll",
+        "bin/Qt6WebEngineWidgets.dll",
+        "bin/QtWebEngineProcess.exe",
+        "plugins/platforms/qwindows.dll",
+        "resources/qtwebengine_resources.pak",
+        "resources/icudtl.dat",
+        "resources/v8_context_snapshot.bin",
+    ):
+        (qt / rel).parent.mkdir(parents=True, exist_ok=True)
+        (qt / rel).touch()
+    assert verify(root) == []
