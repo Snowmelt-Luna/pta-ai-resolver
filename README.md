@@ -10,12 +10,13 @@
 
 **让每一道题，都有可验证的答案。**
 
-面向普通用户的 Windows 桌面端 PTA 辅助工具 —— 内置官方登录、云端大模型推理、本地沙箱硬校验、判题失败用例回灌修复，全程轻量、可视、可控。
+面向普通用户的 Windows 桌面端 PTA 辅助工具 —— 内置官方登录、云端大模型推理、PTA 在线调试验证与失败反馈修复，全程轻量、可视、可控。
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![PyQt6](https://img.shields.io/badge/PyQt6-6.11-00D2BE?logo=qt&logoColor=white)](https://www.riverbankcomputing.com/software/pyqt/)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows&logoColor=white)](https://www.microsoft.com/)
-[![Tests](https://img.shields.io/badge/Tests-30%2F30%20passing-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-56%2F56%20passing-brightgreen)](tests/)
+[![Release](https://img.shields.io/github/v/release/Snowmelt-Luna/pta-ai-resolver?color=4CAF50)](https://github.com/Snowmelt-Luna/pta-ai-resolver/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-4CAF50?logo=gnu&logoColor=white)](LICENSE)
 
 [快速开始](#-60-秒快速开始) · [系统架构](#-系统架构) · [解题闭环](#-端到端解题闭环) · [真实战绩](#-真实联调战绩) · [使用手册](docs/USER_GUIDE.md) · [协议文档](docs/PTA_PROTOCOL.md)
