@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 
+from app.core.pta.image_refs import fetch_image_data_url
 from app.infra.config import Settings
 from app.infra.logger import logger
 from app.infra.secure_store import SecretStore
@@ -85,17 +86,29 @@ class CloudProvider:
     def close(self) -> None:
         self.client.close()
 
-    def chat(self, system: str, user: str) -> str:
+    def chat(self, system: str, user: str, image_urls: list[str] | None = None) -> str:
         if not self.api_key:
             raise ProviderError("未配置 API Key，请在设置页填写并保存")
         if not self.settings.api.base_url:
             raise ProviderError("未配置 Base URL")
 
+        user_content: object = user
+        if image_urls:
+            parts: list[dict[str, object]] = [{"type": "text", "text": user}]
+            for url in image_urls[:6]:
+                data_url = fetch_image_data_url(url)
+                if data_url:
+                    parts.append({"type": "image_url", "image_url": {"url": data_url}})
+            if len(parts) > 1:
+                user_content = parts
+            else:
+                logger.warning("题面图片下载失败，降级为纯文本请求")
+
         payload = {
             "model": self.settings.api.model,
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": user},
+                {"role": "user", "content": user_content},
             ],
             "stream": False,
         }
@@ -107,6 +120,10 @@ class CloudProvider:
 
         if resp.status_code >= 400:
             logger.warning("模型接口错误 status=%s body=%s", resp.status_code, resp.text[:300])
+            if image_urls and resp.status_code == 400 and any(
+                word in resp.text.lower() for word in ("image", "vision", "multimodal")
+            ):
+                raise ProviderError("当前模型不支持图片输入，请在设置页更换支持视觉的模型")
             raise ProviderError(f"模型接口返回 {resp.status_code}: {resp.text[:200]}", resp.status_code)
 
         try:

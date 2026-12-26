@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.pta.image_refs import extract_image_urls
 from app.core.pta.models import OBJECTIVE_TYPES, Problem
 from app.core.sandbox.ast_guard import SecurityViolationError, audit
 from app.core.sandbox.win_runner import SandboxRunner
@@ -38,13 +39,14 @@ class SolverLoop:
         self.max_fix_rounds = max_fix_rounds
 
     def solve(self, problem: Problem) -> SolveResult:
+        image_urls = extract_image_urls(problem.content)
         if problem.problem_type in OBJECTIVE_TYPES:
-            return self._solve_objective(problem)
-        return self._solve_programming(problem)
+            return self._solve_objective(problem, image_urls)
+        return self._solve_programming(problem, image_urls)
 
-    def _solve_objective(self, problem: Problem) -> SolveResult:
+    def _solve_objective(self, problem: Problem, image_urls: list[str]) -> SolveResult:
         try:
-            raw = self.provider.chat(SYSTEM_OBJECTIVE, objective_prompt(problem))
+            raw = self.provider.chat(SYSTEM_OBJECTIVE, objective_prompt(problem), image_urls)
             data = extract_json(raw)
         except ProviderError as exc:
             return SolveResult(problem.id, False, "PROVIDER_ERROR", detail=str(exc))
@@ -72,33 +74,38 @@ class SolverLoop:
             detail="客观题交卷前无法自查对错，结果仅供参考",
         )
 
-    def _solve_programming(self, problem: Problem) -> SolveResult:
-        return self._verify_loop(problem, [], "")
+    def _solve_programming(self, problem: Problem, image_urls: list[str]) -> SolveResult:
+        return self._verify_loop(problem, [], "", image_urls)
 
     def repair(self, problem: Problem, previous_code: str, feedback: list[str]) -> SolveResult:
         """Repair an existing solution using judge feedback and re-verify locally."""
-        return self._verify_loop(problem, list(feedback), previous_code)
+        return self._verify_loop(problem, list(feedback), previous_code, extract_image_urls(problem.content))
 
     def _verify_loop(
         self,
         problem: Problem,
         feedback: list[str],
         previous_code: str = "",
+        image_urls: list[str] | None = None,
     ) -> SolveResult:
+        image_urls = image_urls or []
         last_detail = ""
+        last_code = ""
+        last_feedback: list[str] = []
 
         for round_no in range(1, self.max_fix_rounds + 1):
             prompt = programming_prompt(problem, feedback)
             if round_no == 1 and previous_code:
                 prompt = programming_prompt(problem, feedback + [f"上一版代码：\n{previous_code}"])
             try:
-                raw = self.provider.chat(SYSTEM_PROGRAMMING, prompt)
+                raw = self.provider.chat(SYSTEM_PROGRAMMING, prompt, image_urls)
                 data = extract_json(raw)
             except ProviderError as exc:
                 return SolveResult(problem.id, False, "PROVIDER_ERROR", attempts=round_no, detail=str(exc))
 
             code = str(data.get("code") or "").strip()
             language = str(data.get("language") or "PYTHON3").upper()
+            last_code = code
             if not code:
                 feedback.append("上一轮未返回有效代码，请只输出含 code 字段的 JSON。")
                 continue
@@ -128,9 +135,12 @@ class SolverLoop:
                 )
 
             last_detail = f"第 {round_no} 轮：{len(failed)}/{len(results)} 个样例失败"
-            feedback = format_feedback(problem.samples, results)
+            last_feedback = format_feedback(problem.samples, results)
+            feedback = last_feedback
             logger.info("题目 %s %s", problem.id, last_detail)
 
+        hint = f"{last_detail}；{last_feedback[0][:180]}" if last_feedback else last_detail
         return SolveResult(
-            problem.id, False, "SAMPLE_FAILED", attempts=self.max_fix_rounds, detail=last_detail,
+            problem.id, False, "SAMPLE_FAILED", code=last_code,
+            attempts=self.max_fix_rounds, detail=hint,
         )

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import html
 import json
+import re
 
 from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import QDialog, QHBoxLayout, QSplitter, QVBoxLayout, QWidget
@@ -229,18 +231,26 @@ class SolverInterface(QWidget):
         problem = next((p for p in self._problems if p.id == pid), None)
         if problem is None:
             return
-        sample_text = "\n\n".join(
-            f"样例 {i}\n输入：\n{s.input}\n输出：\n{s.output}"
-            for i, s in enumerate(problem.samples, 1)
-        )
         status = self._submission_status.get(problem.id, "")
-        self.statement_view.setPlainText(
-            f"[{problem.problem_type.value}] {problem.title}\n"
-            f"最近判题：{status or '未提交'}\n\n{problem.content}"
-            + (f"\n\n{sample_text}" if sample_text else "")
-        )
+        self.statement_view.setHtml(self._statement_html(problem, status))
         result = self._results.get(pid)
         self.answer_view.setPlainText(self._format_result(result) if result else "")
+        self.statement_view.verticalScrollBar().setValue(0)
+        self.answer_view.verticalScrollBar().setValue(0)
+
+    @staticmethod
+    def _statement_html(problem: Problem, status: str) -> str:
+        raw = (
+            f"[{problem.problem_type.value}] {problem.title}\n"
+            f"最近判题：{status or '未提交'}\n\n{problem.content}"
+        )
+        safe = html.escape(raw)
+        safe = re.sub(
+            r"~/([\w.\-/]+\.(?:jpg|jpeg|png|gif|webp|bmp))",
+            r'<img src="https://images.ptausercontent.com/\1" style="max-width:100%;border-radius:6px;">',
+            safe,
+        )
+        return safe.replace("\n", "<br/>")
 
     @staticmethod
     def _format_result(result: SolveResult) -> str:
@@ -389,5 +399,12 @@ class SolverInterface(QWidget):
 
     def _on_batch_done(self, results: list[SolveResult]) -> None:
         ok = sum(1 for r in results if r.ok)
-        self.status_label.setText(f"批量解题完成：{ok}/{len(results)} 成功")
-        InfoBar.success("批量解题完成", f"{ok}/{len(results)} 题生成并通过本地校验", parent=self)
+        total = len(results)
+        if total == 1:
+            title = "解题完成"
+            detail = f"{results[0].status} · {results[0].detail}" if results else ""
+        else:
+            title = "批量解题完成"
+            detail = f"{ok}/{total} 题生成并通过本地校验"
+        self.status_label.setText(f"{title}：{ok}/{total} 成功")
+        InfoBar.success(title, detail, parent=self)

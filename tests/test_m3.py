@@ -78,7 +78,7 @@ class _MockProvider:
         self.responses = list(responses)
         self.calls: list[str] = []
 
-    def chat(self, system: str, user: str) -> str:
+    def chat(self, system: str, user: str, image_urls: list[str] | None = None) -> str:
         self.calls.append(system)
         return self.responses.pop(0)
 

@@ -99,6 +99,7 @@ QtWebEngine 的持久 Cookie 库位于 `web_profile/Cookies`（SQLite，`host_ke
 | 样例（优先） | `problemConfig.programmingProblemConfig.exampleTestDatas[]` 的 `input` / `output` |
 | 样例（回退） | 题面中 `### 输入样例N:` + 代码围栏，或无围栏的 `输入样例:` / `输出样例:` |
 | 样例清洗 | 剔除 `(repeat=2)`、`(n=3)`、`（说明）` 等括号内说明文字 |
+| 题面图片 | `~/xxx.jpg` 对应 `https://images.ptausercontent.com/xxx.jpg`，下载后转 `data:image/jpeg;base64,...` 作为 `image_url` 发给视觉模型 |
 
 注意：题目未明确小数位时，答案键通常是参考实现的原始浮点字符串，**不要自行四舍五入**。
 
