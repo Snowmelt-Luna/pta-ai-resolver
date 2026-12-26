@@ -8,7 +8,7 @@
 
 <br/>
 
-[![Release](https://img.shields.io/github/v/release/Snowmelt-Luna/pta-ai-resolver?style=flat-square&color=4F46E5&label=release&logo=github)](https://github.com/Snowmelt-Luna/pta-ai-resolver/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0-0EA5E9?style=flat-square)](LICENSE) [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/) [![PyQt6](https://img.shields.io/badge/PyQt6-6.11-41CD52?style=flat-square&logo=qt&logoColor=white)](https://www.riverbankcomputing.com/software/pyqt/) [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows&logoColor=white)](https://www.microsoft.com/) [![Tests](https://img.shields.io/badge/tests-77%20passed-0E9F6E?style=flat-square)](tests/) [![Stars](https://img.shields.io/github/stars/Snowmelt-Luna/pta-ai-resolver?style=flat-square&color=FBBF24&logo=github)](https://github.com/Snowmelt-Luna/pta-ai-resolver/stargazers)
+[![Release](https://img.shields.io/github/v/release/Snowmelt-Luna/pta-ai-resolver?style=flat-square&color=4F46E5&label=release&logo=github)](https://github.com/Snowmelt-Luna/pta-ai-resolver/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0-0EA5E9?style=flat-square)](LICENSE) [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/) [![PyQt6](https://img.shields.io/badge/PyQt6-6.11-41CD52?style=flat-square&logo=qt&logoColor=white)](https://www.riverbankcomputing.com/software/pyqt/) [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows&logoColor=white)](https://www.microsoft.com/) [![Tests](https://img.shields.io/badge/tests-78%20passed-0E9F6E?style=flat-square)](tests/) [![Stars](https://img.shields.io/github/stars/Snowmelt-Luna/pta-ai-resolver?style=flat-square&color=FBBF24&logo=github)](https://github.com/Snowmelt-Luna/pta-ai-resolver/stargazers)
 
 **让每一道题，都有可验证的答案。**
 
@@ -252,7 +252,7 @@ sequenceDiagram
 | 官方数据同步 | 8 个题目集 · 644 道题 · 793 条官方提交记录，进度与完成度实时聚合 |
 | 真实解题与提交 | 7-82、7-83、7-88 等题目 1 轮样例 AC 后提交，判题 **Accepted · 10/10** |
 | 失败反馈闭环 | 故意提交错误代码 → **WA · 0/10**，判题面板优先展示 5 个失败用例 → 还原代码重提 **Accepted** |
-| 自动化回归 | **77 项** pytest 全部通过 + `ruff check` 零告警（协议解析、限频与 429 冷却、在线调试 / 提交、解题循环、同步、配置与 DPAPI、UI 外壳、版本管理） |
+| 自动化回归 | **78 项** pytest 全部通过 + `ruff check` 零告警（协议解析、限频与 429 冷却、在线调试 / 提交、解题循环、同步、配置与 DPAPI、UI 外壳、版本管理） |
 | 界面验证 | 实机逐页截图核对：亮暗主题、四步引导、空态、Toast、确认框、异常框与三栏布局 |
 
 ---
@@ -330,7 +330,7 @@ app/
 │   └── coordinator.py · task_queue.py · tasks.py · sync_worker.py · events.py
 ├── infra/                    # config · db · secure_store · logger · errors
 └── resources/                # app.ico · app.png · fonts/HarmonyOS_Sans_SC_*
-tests/                        # 77 项 pytest（协议 / 限频 / 解题 / 同步 / UI / 版本 / v0.4.0 回归）
+tests/                        # 78 项 pytest（协议 / 限频 / 解题 / 同步 / UI / 版本 / v0.4.0 回归）
 tools/                        # build_icons · verify_bundle
 docs/                         # 架构 · 协议 · 使用指南 · 开发指南 · 效果图 · 截图
 ```
@@ -339,7 +339,7 @@ docs/                         # 架构 · 协议 · 使用指南 · 开发指南
 
 ## 测试与交付
 
-- **单元测试**：`python -m pytest -q` 运行 77 项测试；`python -m ruff check app tests tools` 零告警；`tests/conftest.py` 通过 `PTA_RESOLVER_DATA_DIR` 与重定向将数据目录、数据库和日志全部隔离到临时目录，测试不接触真实账号数据。
+- **单元测试**：`python -m pytest -q` 运行 78 项测试；`python -m ruff check app tests tools` 零告警；`tests/conftest.py` 通过 `PTA_RESOLVER_DATA_DIR` 与重定向将数据目录、数据库和日志全部隔离到临时目录，测试不接触真实账号数据。
 - **实机验证**：真实窗口逐页截图，覆盖亮暗主题、新手引导、空态、Toast、确认框、异常框与标题栏按钮单击 / 最大化 / 最小化 / 关闭。
 - **持续集成**：push 到主分支或 PR 自动运行 `pytest` 与 `ruff check`。
 - **持续交付**：推送 `v*` 标签触发 GitHub Actions：校验 tag 与 `app/__init__.py` 的 `__version__` 一致 → 安装依赖 → 运行测试 → PyInstaller one-folder 构建（含字体与 Qt WebEngine 资源）→ `tools/verify_bundle.py` 资源完整性校验 → 打包 zip → 发布 GitHub Release。

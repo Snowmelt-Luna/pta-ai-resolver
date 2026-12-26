@@ -37,7 +37,7 @@ tools/                      # build_icons.py
 ## 3. 测试
 
 ```powershell
-python -m pytest -q            # 77 项，覆盖协议解析、限频与 429 冷却、在线调试/提交、解题循环、同步、配置、DPAPI、UI 外壳与 v0.4.0 回归
+python -m pytest -q            # 78 项，覆盖协议解析、限频与 429 冷却、在线调试/提交、解题循环、同步、配置、DPAPI、UI 外壳与 v0.4.0 回归
 python -m ruff check app tests tools
 ```
 

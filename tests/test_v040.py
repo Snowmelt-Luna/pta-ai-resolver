@@ -328,3 +328,36 @@ def test_select_all_visible_respects_filter(qapp):
         page.close()
         page.deleteLater()
         session.client.close()
+
+
+def test_batch_submit_done_keeps_status_on_non_terminal_judge(qapp):
+    from app.core.coordinator import TaskCoordinator
+    from app.core.pta.client import ProblemStore, PtaClient
+    from app.core.pta.models import JudgeResult, Problem, ProblemType
+    from app.core.pta.runner import PtaRunner
+    from app.ui.interface.solver import SolverPage
+
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO problem_sets (id, title, exam_id, status) VALUES ('ps-1', '集合', 'ex-1', 'PROCESSING')"
+        )
+        conn.execute(
+            "INSERT INTO problems (id, problem_set_id, title, problem_status) VALUES ('p-1', 'ps-1', '题1', 'PROBLEM_NO_ANSWER')"
+        )
+    s = Settings()
+    session = SessionKeeper(s, secrets=_StubSecrets())
+    coord = TaskCoordinator(s, session)
+    client = PtaClient(session)
+    runner = PtaRunner(client)
+    page = SolverPage(s, coord, runner, client)
+    try:
+        problem = Problem(id="p-1", problem_set_id="ps-1", problem_type=ProblemType.PROGRAMMING,
+                          title="题1", problem_status="PROBLEM_NO_ANSWER")
+        page._on_batch_submit_done([(problem, "s-1", JudgeResult(status="JUDGING", timed_out=True))])
+        assert ProblemStore.load_problems("ps-1")[0].problem_status == "PROBLEM_NO_ANSWER"
+        page._on_batch_submit_done([(problem, "s-2", JudgeResult(status="WRONG_ANSWER"))])
+        assert ProblemStore.load_problems("ps-1")[0].problem_status == "PROBLEM_WRONG_ANSWER"
+    finally:
+        page.close()
+        page.deleteLater()
+        session.client.close()

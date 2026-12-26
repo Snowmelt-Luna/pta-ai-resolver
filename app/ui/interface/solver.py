@@ -37,7 +37,7 @@ from app.core.pta.custom_samples import (
     save_custom_sample,
 )
 from app.core.pta.models import CompileResult, JudgeCase, JudgeResult, Problem, ProblemSet
-from app.core.pta.runner import DebugOutcome, PtaRunner
+from app.core.pta.runner import _TERMINAL_FAILURES, DebugOutcome, PtaRunner
 from app.core.pta.sync import FILTERS, filter_problems, load_progress
 from app.core.solver.loop import SolveResult
 from app.core.tasks import run_async
@@ -1441,9 +1441,10 @@ class SolverPage(QWidget):
             if status == "ACCEPTED":
                 accepted += 1
                 new_status = "PROBLEM_ACCEPTED"
-            elif status:
+            elif status in _TERMINAL_FAILURES:
                 new_status = "PROBLEM_WRONG_ANSWER"
             else:
+                # JUDGING / timed-out results must not overwrite the platform status.
                 new_status = problem.problem_status
             if new_status != problem.problem_status:
                 ProblemStore.set_status(problem.id, new_status)
