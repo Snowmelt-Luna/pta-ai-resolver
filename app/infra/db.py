@@ -77,6 +77,8 @@ def connect(path: Path | None = None) -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(path or db_path())
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
+    # Ensure schema exists on first use in any clean environment (idempotent).
+    conn.executescript(SCHEMA)
     try:
         yield conn
         conn.commit()
