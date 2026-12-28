@@ -89,6 +89,14 @@ class AutomationSettings(BaseModel):
     custom_samples: bool = True
 
 
+class UpdateSettings(BaseModel):
+    """Opt-out-able daily check against the public GitHub Releases feed."""
+
+    auto_check: bool = True
+    last_checked_at: str = ""
+    skipped_version: str = ""
+
+
 class Settings(BaseModel):
     theme: Literal["AUTO", "LIGHT", "DARK"] = "AUTO"
     onboarding_done: bool = False
@@ -96,6 +104,7 @@ class Settings(BaseModel):
     pta: PtaSettings = Field(default_factory=PtaSettings)
     solver: SolverSettings = Field(default_factory=SolverSettings)
     automation: AutomationSettings = Field(default_factory=AutomationSettings)
+    updates: UpdateSettings = Field(default_factory=UpdateSettings)
 
     @field_validator("theme", mode="before")
     @classmethod
@@ -128,5 +137,8 @@ def load_settings() -> Settings:
 
 def save_settings(settings: Settings) -> Path:
     path = config_path()
-    path.write_text(settings.model_dump_json(indent=2), encoding="utf-8")
+    # Replace atomically so a crash mid-write can never truncate the user's config.
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(settings.model_dump_json(indent=2), encoding="utf-8")
+    os.replace(tmp, path)
     return path

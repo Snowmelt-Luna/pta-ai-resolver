@@ -5,15 +5,18 @@ from __future__ import annotations
 import html
 import json
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPlainTextEdit,
     QStackedWidget,
     QTextBrowser,
@@ -23,9 +26,11 @@ from PyQt6.QtWidgets import (
 from qfluentwidgets import LineEdit
 
 from app.core.events import bus
+from app.core.export import export_submissions_csv, export_wrong_book_markdown
 from app.core.pta.sync import load_all_progress
 from app.infra.config import data_dir
 from app.infra.db import connect
+from app.infra.logger import logger
 from app.ui.theme.theme_manager import theme_signals
 from app.ui.theme.tokens import (
     FONT_MONO,
@@ -354,10 +359,13 @@ class RecordsPage(QWidget):
 
         self.header = PageHeader("记录", "判题历史、统计与运行日志")
         self.sync_button = FlatButton("同步官方记录", "secondary")
+        self.export_button = FlatButton("导出数据", "secondary")
         self.refresh_button = FlatButton("刷新", "secondary")
         self.sync_button.clicked.connect(self._on_sync)
+        self.export_button.clicked.connect(self._on_export_menu)
         self.refresh_button.clicked.connect(self.reload)
         self.header.add_action(self.sync_button)
+        self.header.add_action(self.export_button)
         self.header.add_action(self.refresh_button)
         outer.addWidget(self.header)
 
@@ -551,6 +559,67 @@ class RecordsPage(QWidget):
         if callable(starter):
             starter()
             toast(self, "info", "开始同步", "正在从 PTA 同步官方提交记录与做题状态")
+
+    # ----------------------------------------------------------------- exports
+    @staticmethod
+    def _export_dir() -> Path:
+        documents = Path.home() / "Documents"
+        return documents if documents.is_dir() else Path.home()
+
+    def _on_export_menu(self) -> None:
+        pal = palette()
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            f"QMenu {{ background: {pal.surface}; color: {pal.text}; border: 1px solid {pal.border}; "
+            "border-radius: 8px; padding: 6px; }"
+            f"QMenu::item {{ padding: 6px 18px; border-radius: 5px; font-size: 12px; }}"
+            f"QMenu::item:selected {{ background: {pal.hover}; }}"
+        )
+        menu.addAction("导出判题历史（CSV）", self._export_history_csv)
+        menu.addAction("导出错题本（Markdown）", self._export_wrong_book)
+        menu.exec(self.export_button.mapToGlobal(self.export_button.rect().bottomLeft()))
+
+    def _save_export_path(self, title: str, default_name: str, file_filter: str, suffix: str) -> str:
+        start = str(self._export_dir() / default_name)
+        path, _selected = QFileDialog.getSaveFileName(self, title, start, file_filter)
+        if not path:
+            return ""
+        if not path.lower().endswith(suffix):
+            path += suffix
+        return path
+
+    def _export_history_csv(self) -> None:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M")
+        path = self._save_export_path(
+            "导出判题记录", f"pta-submissions-{stamp}.csv", "CSV 文件 (*.csv)", ".csv"
+        )
+        if not path:
+            return
+        try:
+            count = export_submissions_csv(path)
+        except Exception as exc:  # noqa: BLE001 - a disk error should stay readable
+            logger.exception("导出判题记录失败")
+            toast(self, "warning", "导出失败", str(exc))
+            return
+        toast(self, "success", "判题记录已导出", f"已导出 {count} 条记录到 {Path(path).name}（可用 Excel 打开）")
+
+    def _export_wrong_book(self) -> None:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M")
+        path = self._save_export_path(
+            "导出错题本", f"pta-wrong-book-{stamp}.md", "Markdown 文件 (*.md)", ".md"
+        )
+        if not path:
+            return
+        try:
+            count = export_wrong_book_markdown(path)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("导出错题本失败")
+            toast(self, "warning", "导出失败", str(exc))
+            return
+        if count:
+            toast(self, "success", "错题本已导出", f"已整理 {count} 道未通过题目到 {Path(path).name}")
+        else:
+            toast(self, "info", "没有未通过题目", f"已生成空错题本 {Path(path).name}，可在题库筛选「未通过」查看状态")
 
     def _log_matches(self, line: str) -> bool:
         if self._log_level != "ALL" and f"| {self._log_level:<7} |" not in line:

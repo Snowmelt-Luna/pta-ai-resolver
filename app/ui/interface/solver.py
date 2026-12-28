@@ -692,6 +692,7 @@ class SolverPage(QWidget):
         bus.problem_sets_loaded.connect(lambda _sets: self.reload_sets())
         bus.progress_changed.connect(self._on_progress_changed)
         bus.session_changed.connect(lambda _ok: self.reload_sets())
+        bus.session_changed.connect(lambda _ok: self._update_actions())
         theme_signals.changed.connect(self._apply_theme)
         self._install_shortcuts()
 
@@ -699,7 +700,7 @@ class SolverPage(QWidget):
         from PyQt6.QtCore import Qt as _Qt
 
         bindings = (
-            ("Ctrl+K", lambda: (self.search_edit.setFocus(), self.search_edit.selectAll())),
+            ("Ctrl+K", self._focus_search),
             ("Ctrl+Return", self._submit),
             ("Ctrl+D", self._debug),
             ("Ctrl+S", self._flush_draft),
@@ -709,11 +710,17 @@ class SolverPage(QWidget):
         )
         for sequence, callback in bindings:
             shortcut = QShortcut(QKeySequence(sequence), self)
-            shortcut.setContext(_Qt.ShortcutContext.WindowShortcut)
+            shortcut.setContext(_Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(callback)
 
+    def _focus_search(self) -> None:
+        if not self.isVisible():
+            return
+        self.search_edit.setFocus()
+        self.search_edit.selectAll()
+
     def _step_problem(self, delta: int) -> None:
-        if not self._visible or self._current is None:
+        if not self.isVisible() or not self._visible or self._current is None:
             return
         ids = [p.id for p in self._visible]
         if self._current.id not in ids:
@@ -742,7 +749,7 @@ class SolverPage(QWidget):
             return
         removed = clear_accepted_drafts()
         self._draft_ids = draft_problem_ids()
-        self._apply_filter()
+        self._after_filter_changed()
         self._toast_success("已清理草稿", f"清理了 {removed} 份已通过题草稿")
 
     # ------------------------------------------------------------------- theme
@@ -844,6 +851,7 @@ class SolverPage(QWidget):
             self._load_set(sid)
 
     def _load_set(self, set_id: str, keep: bool = False) -> None:
+        self._flush_before_switch()
         set_kv("last_set", set_id)
         self._problems = ProblemStore.load_problems(set_id)
         if not keep:
@@ -861,7 +869,7 @@ class SolverPage(QWidget):
             self._rendered_key = None
             self.statement.show_message(
                 "该题目集还没有缓存题目",
-                "点击右上角「刷新」，从 PTA 拉取题目列表与做题状态。",
+                "点击右上角「更新题库」，从 PTA 拉取题目列表与做题状态。",
                 icon="layers",
                 action_text="刷新题目",
                 on_action=self._refresh,
@@ -919,7 +927,10 @@ class SolverPage(QWidget):
     def _set_compiler(self, code: str) -> None:
         target = normalize(code)
         if target not in self._compiler_codes:
-            return
+            if not target:
+                return
+            self._compiler_codes.append(target)
+            self.compiler_combo.addItem(compiler_label(target), userData=target)
         index = self.compiler_combo.findData(target)
         if index >= 0:
             self.compiler_combo.blockSignals(True)
@@ -938,6 +949,7 @@ class SolverPage(QWidget):
         self._rebuild_list()
 
     def _after_filter_changed(self) -> None:
+        self._flush_before_switch()
         self._apply_filter()
         if not self._problems:
             return
@@ -1045,7 +1057,7 @@ class SolverPage(QWidget):
         if row is not None:
             row.set_starred(new_value)
         if self._filter == "starred":
-            self._apply_filter()
+            self._after_filter_changed()
 
     def _select_all_visible(self) -> None:
         self._checked.update(problem.id for problem in self._visible)
@@ -1056,10 +1068,11 @@ class SolverPage(QWidget):
     def _update_selection_bar(self) -> None:
         count = len(self._checked)
         visible = len(self._visible)
+        visible_selected = sum(1 for problem in self._visible if problem.id in self._checked)
         self.batch_bar.setVisible(count > 0)
         self.batch_selected.setText(f"已选 {count} 题")
         self.select_summary.setText(f"已选 {count} / 可见 {visible}")
-        self.select_all_button.setEnabled(bool(self._visible) and count < visible)
+        self.select_all_button.setEnabled(bool(self._visible) and visible_selected < visible)
         self.select_none_button.setEnabled(count > 0)
         self._update_actions()
 
@@ -1104,21 +1117,28 @@ class SolverPage(QWidget):
             return
         if not force and self._current is not None and self._current.id == problem_id:
             return
+        self._flush_before_switch()
         self._current = problem
+        self._draft_timer.stop()
         sid = self._current_set_id()
         if sid:
             set_kv(f"last_problem:{sid}", problem_id)
         for other_id, row in self._rows.items():
             row.set_selected(other_id == problem_id)
-        if problem.compiler:
-            self._set_compiler(problem.compiler)
+        required_compiler = normalize(problem.compiler)
+        if required_compiler:
+            self._set_compiler(required_compiler)
+        self.compiler_combo.setEnabled(not bool(required_compiler))
+        self.compiler_combo.setToolTip(
+            f"该题指定使用 {compiler_label(required_compiler)}，语言已锁定" if required_compiler else ""
+        )
         self.statement.show_problem(problem, problem.status_text)
         self._rendered_key = (problem.id, problem.problem_status)
 
         code = self._codes.get(problem_id)
         if code is None:
             code, draft_compiler = self._load_draft(problem_id)
-            if draft_compiler:
+            if draft_compiler and not required_compiler:
                 self._set_compiler(draft_compiler)
             self._codes[problem_id] = code
         self.editor.blockSignals(True)
@@ -1186,7 +1206,9 @@ class SolverPage(QWidget):
             return "", ""
         return str(row["code"] or ""), str(row["compiler"] or "")
 
-    def _save_draft(self, problem_id: str, code: str) -> None:
+    def _save_draft(self, problem_id: str, code: str, *, compiler: str | None = None,
+                    refresh_filter: bool = True) -> None:
+        draft_compiler = normalize(compiler) or self._compiler
         try:
             with connect() as conn:
                 conn.execute(
@@ -1194,7 +1216,7 @@ class SolverPage(QWidget):
                     "VALUES (?, ?, ?, datetime('now')) "
                     "ON CONFLICT(problem_id) DO UPDATE SET code=excluded.code, "
                     "compiler=excluded.compiler, updated_at=datetime('now')",
-                    (problem_id, code, self._compiler),
+                    (problem_id, code, draft_compiler),
                 )
         except sqlite3.Error as exc:
             logger.debug("保存草稿失败: %s", exc)
@@ -1206,19 +1228,57 @@ class SolverPage(QWidget):
         row = self._rows.get(problem_id)
         if row is not None:
             row.set_draft(problem_id in self._draft_ids)
-        if self._filter == "drafts":
-            self._apply_filter()
+        if refresh_filter and self._filter == "drafts":
+            self._after_filter_changed()
 
     def _on_editor_changed(self) -> None:
+        if self._current is not None:
+            self._codes[self._current.id] = self.editor.toPlainText()
         self._draft_timer.start()
         self._update_actions()
 
-    def _flush_draft(self) -> None:
+    def _flush_draft(self, apply_filter: bool = True) -> None:
+        self._draft_timer.stop()
         if self._current is None:
             return
         code = self.editor.toPlainText()
         self._codes[self._current.id] = code
-        self._save_draft(self._current.id, code)
+        self._save_draft(self._current.id, code, refresh_filter=False)
+        if apply_filter and self._filter == "drafts":
+            self._after_filter_changed()
+
+    def _flush_before_switch(self) -> None:
+        """Persist a pending debounce write before changing the active problem/set."""
+        if not self._draft_timer.isActive() or self._current is None:
+            return
+        self._draft_timer.stop()
+        code = self.editor.toPlainText()
+        self._codes[self._current.id] = code
+        self._save_draft(self._current.id, code, refresh_filter=False)
+
+    def flush_pending_draft(self) -> None:
+        """Called by the main window on shutdown so the last edit is not lost."""
+        if self._current is not None:
+            self._flush_draft(apply_filter=False)
+
+    def _resolved_compiler(self, problem: Problem | None) -> str:
+        """A problem-level compiler is authoritative; otherwise use the dropdown."""
+        if problem is not None and problem.compiler:
+            required = normalize(problem.compiler)
+            if required:
+                return required
+        return normalize(self._compiler) or DEFAULT_COMPILER
+
+    def _is_logged_in(self) -> bool:
+        session = getattr(self.window(), "session", None)
+        if session is None:
+            return True
+        return bool(getattr(session, "cookie_records", None))
+
+    def _is_busy(self) -> bool:
+        queue = getattr(self.coordinator, "queue", None)
+        active = queue.active() if queue is not None and hasattr(queue, "active") else False
+        return bool(active) or self._async_ops > 0
 
     # ---------------------------------------------------------------- actions
     def _update_actions(self) -> None:
@@ -1226,18 +1286,20 @@ class SolverPage(QWidget):
         has_code = bool(self.editor.toPlainText().strip())
         item = self._current_set()
         exam_id = self._exam_id()
-        can_submit = bool(item and item.can_submit and exam_id)
-        busy = (self.coordinator.queue.active() if hasattr(self.coordinator, "queue") else False) or self._async_ops > 0
+        logged_in = self._is_logged_in()
+        can_submit = bool(logged_in and item and item.can_submit and exam_id)
+        can_solve = can_submit
+        busy = self._is_busy()
         checked = len(self._checked)
         self.solve_button.setText(f"解题 {checked} 题" if checked else "解题")
         self.solve_button.setFixedWidth(96 if checked else 88)
-        self.solve_button.setEnabled(bool(problem or checked) and bool(exam_id) and not busy)
+        self.solve_button.setEnabled(bool(problem or checked) and can_solve and not busy)
         self.debug_button.setEnabled(bool(problem and has_code and can_submit and not busy))
         self.submit_button.setEnabled(bool(problem and has_code and can_submit and not busy))
         self.clear_button.setEnabled(bool(has_code) and not busy)
-        self.batch_solve.setEnabled(bool(checked) and bool(exam_id) and not busy)
+        self.batch_solve.setEnabled(bool(checked) and can_solve and not busy)
         self.batch_submit.setEnabled(bool(checked) and can_submit and not busy)
-        self.submit_success_button.setEnabled(not busy)
+        self.submit_success_button.setEnabled(bool(logged_in) and not busy)
 
     def _begin_op(self) -> None:
         self._async_ops += 1
@@ -1249,9 +1311,15 @@ class SolverPage(QWidget):
 
     # ------------------------------------------------------------------ solve
     def _solve(self) -> None:
+        if self._is_busy():
+            return
+        if not self._is_logged_in():
+            self._toast_warning("尚未登录", "请先完成 PTA 登录，在线调试验证需要有效会话")
+            return
         exam_id = self._exam_id()
-        if not exam_id:
-            self._toast_warning("无法解题", "缺少题目集考试 ID，请先刷新题目集")
+        selected_set = self._current_set()
+        if not exam_id or selected_set is None or not selected_set.can_submit:
+            self._toast_warning("当前题目集不可解题", "题目集已结束或缺少考试 ID，请刷新后重试")
             return
         if self._checked:
             targets = [p for p in self._problems if p.id in self._checked]
@@ -1261,8 +1329,8 @@ class SolverPage(QWidget):
             targets = []
         if not targets:
             return
-        compiler = self._compiler
         if len(targets) == 1:
+            compiler = self._resolved_compiler(targets[0])
             running_view = JudgeView(
                 kind="running", pill="解题中",
                 title="正在生成代码并在 PTA 在线调试…",
@@ -1272,6 +1340,7 @@ class SolverPage(QWidget):
             self.judge_panel.set_view(running_view)
             self.coordinator.solve_one(exam_id, targets[0], compiler)
         else:
+            compiler = self._compiler
             self.coordinator.solve_batch(exam_id, targets, compiler, None)
             self._toast_info("开始批量解题", f"共 {len(targets)} 题，可在底部队列条查看进度")
         self._update_actions()
@@ -1287,7 +1356,7 @@ class SolverPage(QWidget):
         self._judge[problem_id] = view
         if result.code:
             self._codes[problem_id] = result.code
-            self._save_draft(problem_id, result.code)
+            self._save_draft(problem_id, result.code, compiler=result.compiler)
         if self._current is not None and self._current.id == problem_id:
             if result.code:
                 self.editor.blockSignals(True)
@@ -1304,7 +1373,8 @@ class SolverPage(QWidget):
     def _on_batch_done(self, results: list[SolveResult]) -> None:
         ok = sum(1 for item in results if item.ok)
         self._last_successful = [
-            item.problem_id for item in results if item.ok and item.code
+            item.problem_id for item in results
+            if item.ok and item.code and item.status in ("AC", "UNVERIFIED", "GENERATED")
         ]
         submitted = any(
             item.status in ("ACCEPTED", "AC_SUBMITTED", "OBJECTIVE_SAVED") for item in results
@@ -1328,9 +1398,17 @@ class SolverPage(QWidget):
 
     # ----------------------------------------------------------------- submit
     def _submit(self) -> None:
+        if not self.isVisible() and self.parentWidget() is not None:
+            return
+        if self._is_busy():
+            return
         problem, exam_id = self._current, self._exam_id()
         code = self.editor.toPlainText().strip()
         if problem is None or not exam_id or not code:
+            return
+        selected_set = self._current_set()
+        if not self._is_logged_in() or selected_set is None or not selected_set.can_submit:
+            self._toast_warning("当前题目集不可提交", "请确认已登录 PTA 且题目集尚未结束")
             return
         if problem.problem_status == "PROBLEM_ACCEPTED" and not MessageBox.confirm(
             self, "重新提交已通过题目",
@@ -1339,7 +1417,7 @@ class SolverPage(QWidget):
         ):
             return
         self._flush_draft()
-        compiler = self._compiler
+        compiler = self._resolved_compiler(problem)
         self._begin_op()
         running_view = JudgeView(
             kind="running", pill="判题中", title="正在提交到 PTA…",
@@ -1388,9 +1466,16 @@ class SolverPage(QWidget):
 
     # ---------------------------------------------------------- batch submit
     def _batch_submit(self, target_ids: list[str] | None = None) -> None:
+        self.flush_pending_draft()
+        if self._is_busy():
+            return
+        if not self._is_logged_in():
+            self._toast_warning("尚未登录", "请先完成 PTA 登录再提交")
+            return
         exam_id = self._exam_id()
-        if not exam_id:
-            self._toast_warning("无法提交", "缺少题目集考试 ID")
+        selected_set = self._current_set()
+        if not exam_id or selected_set is None or not selected_set.can_submit:
+            self._toast_warning("当前题目集不可提交", "请确认题目集尚未结束且考试 ID 已同步")
             return
         ids = list(target_ids if target_ids is not None else self._checked)
         if not ids:
@@ -1398,7 +1483,7 @@ class SolverPage(QWidget):
         items: list[tuple[Problem, str, str]] = []
         for pid in ids:
             problem = next((p for p in self._problems if p.id == pid), None)
-            if problem is None or not problem.can_submit:
+            if problem is None:
                 continue
             code = self._codes.get(pid, "")
             if not code.strip():
@@ -1408,6 +1493,14 @@ class SolverPage(QWidget):
                 items.append((problem, code, compiler))
         if not items:
             self._toast_warning("没有可提交的代码", "请先解题或在这些题目中编写代码")
+            return
+        already_accepted = [problem for problem, _code, _compiler in items
+                            if problem.problem_status == "PROBLEM_ACCEPTED"]
+        if already_accepted and not MessageBox.confirm(
+            self, "包含已通过题目",
+            f"本次提交中有 {len(already_accepted)} 道题已通过，继续会为它们新增判题记录。",
+            confirm_text="仍然提交", cancel_text="取消",
+        ):
             return
         self._begin_op()
 
@@ -1480,16 +1573,24 @@ class SolverPage(QWidget):
 
     # ------------------------------------------------------------------ debug
     def _debug(self) -> None:
+        if not self.isVisible() and self.parentWidget() is not None:
+            return
+        if self._is_busy():
+            return
         problem, exam_id = self._current, self._exam_id()
         code = self.editor.toPlainText().strip()
         if problem is None or not exam_id or not code:
+            return
+        selected_set = self._current_set()
+        if not self._is_logged_in() or selected_set is None or not selected_set.can_submit:
+            self._toast_warning("当前题目集不可调试", "请确认已登录 PTA 且题目集尚未结束")
             return
         dialog = StdinDialog(problem, self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         test_input = dialog.input_text()
         expected = dialog.expected_text()
-        compiler = self._compiler
+        compiler = self._resolved_compiler(problem)
         self._begin_op()
         running_view = JudgeView(
             kind="running", pill="调试中", title="正在 PTA 在线调试…",
@@ -1536,6 +1637,7 @@ class SolverPage(QWidget):
         ):
             return
         self.editor.setPlainText("")
+        self._draft_timer.stop()
         if self._current is not None:
             self._codes[self._current.id] = ""
             self._save_draft(self._current.id, "")
@@ -1630,7 +1732,8 @@ class SolverPage(QWidget):
         self._update_header()
         if keep_id:
             problem = next((p for p in self._problems if p.id == keep_id), None)
-            if problem is not None:
+            still_visible = bool(self._visible) and any(p.id == keep_id for p in self._visible)
+            if problem is not None and still_visible:
                 self._current = problem
                 for pid, row in self._rows.items():
                     row.set_selected(pid == keep_id)
@@ -1638,8 +1741,8 @@ class SolverPage(QWidget):
                 if self._rendered_key != key:
                     self.statement.show_problem(problem, problem.status_text)
                     self._rendered_key = key
-                if self._visible and not any(p.id == keep_id for p in self._visible):
-                    self._after_filter_changed()
+            else:
+                self._after_filter_changed()
         self._update_actions()
 
     # ------------------------------------------------------------------ toasts

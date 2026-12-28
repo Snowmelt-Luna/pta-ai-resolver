@@ -18,10 +18,13 @@ app/
 │   ├── interface/          # workbench.py · solver.py · records.py · settings.py
 │   ├── widgets/            # components · code_editor · statement_view · judge_panel · login_dialog · flow_layout
 │   │                       # glyphs（矢量图标）· toast · message_box · onboarding
+│   │                       # command_palette（Ctrl+Shift+P）· update_dialog
 │   └── theme/              # tokens（设计令牌）· fonts（HarmonyOS Sans 加载）· theme_manager · native（DWM）
 ├── core/
 │   ├── pta/                # client · models · compilers · runner · sync · session · login · cookie_import · image_refs/cache
 │   ├── solver/             # provider · prompts · loop
+│   ├── updates.py          # GitHub Releases 更新检查（httpx，可注入 MockTransport）
+│   ├── export.py           # 判题历史 CSV / 错题本 Markdown 导出
 │   ├── coordinator.py      # TaskCoordinator（QThreadPool）
 │   ├── task_queue.py       # 批量队列状态
 │   ├── tasks.py            # run_async
@@ -29,7 +32,7 @@ app/
 │   └── events.py           # EventBus
 ├── resources/fonts/        # HarmonyOS_Sans_SC_{Regular,Medium,Bold}.ttf（子集）+ 许可说明
 └── infra/                  # config · db · secure_store · logger · errors（全局异常钩子）
-tests/                      # conftest · test_core · test_protocol · test_runner_sync · test_solver_loop · test_m5_vision · test_ui_polish
+tests/                      # conftest · test_core · test_protocol · test_runner_sync · test_solver_loop · test_m5_vision · test_ui_polish · test_v040 · test_v050
 docs/                       # 文档 + mockups/ 效果图（ui-preview.html 与 png）
 tools/                      # build_icons.py
 ```
@@ -37,7 +40,7 @@ tools/                      # build_icons.py
 ## 3. 测试
 
 ```powershell
-python -m pytest -q            # 78 项，覆盖协议解析、限频与 429 冷却、在线调试/提交、解题循环、同步、配置、DPAPI、UI 外壳与 v0.4.0 回归
+python -m pytest -q            # 98 项，覆盖协议解析、限频与 429 冷却、在线调试/提交、解题循环、同步、配置、DPAPI、UI 外壳、更新检查、导出与 v0.4/v0.5 回归
 python -m ruff check app tests tools
 ```
 
@@ -45,6 +48,7 @@ python -m ruff check app tests tools
 - `tests/test_runner_sync.py` / `test_protocol.py` 用 `httpx.MockTransport` 构造官方响应，不依赖网络。
 - 不要写死真实题目集/账号；需要手工联调时写临时脚本放 `%TEMP%`，验证完删除。
 - `tests/test_ui_polish.py` 以 `QT_QPA_PLATFORM=offscreen` 覆盖：默认 1920×1080 物理像素换算（100% / 125% / 150% / 200% DPI）、字体加载、`EmptyState`、`MessageBox`、Toast 自动清理、新手引导翻页、异常钩子转发、顶栏标题栏按钮单击生效与拖拽事件隔离。
+- `tests/test_v050.py` 覆盖：更新版本解析与 MockTransport、更新弹窗、设置更新偏好与原子写入、快捷命令过滤、CSV/错题本导出、Cookie 域隔离、提交节流门、提交后轮询失败、同步失败保留旧缓存、草稿切题落盘、语言锁定、跨筛选全选与连接测试失效。
 
 ## 4. UI 开发约定（踩过的坑）
 
@@ -63,6 +67,9 @@ python -m ruff check app tests tools
 13. **图标**：`widgets/glyphs.py:paint_glyph` 在 24×24 坐标系绘制线性图标，`GlyphIcon` / `IconBadge` 直接跟随主题色；新增图标只需加一个分支。内置字体不含 `✓` `✗`，界面文本使用 `√` `×` `●` `○` 等已覆盖字形。
 14. **全局异常**：`main.py` 在窗口创建后 `install_exception_hooks(window._on_unhandled_error)`；`sys.excepthook` 与 `threading.excepthook` 都经 Qt 信号回到 UI 线程，去重后弹出 `MessageBox.error`；后台回调异常走 `errors.report_exception(exc, context)`。
 15. **顶栏自绘控件的点击**：放在 `TopBar` 里的自定义 `QWidget`（标题栏按钮、账号、主题切换、同步胶囊）必须在 `mousePressEvent` 里 `event.accept()`——默认 `QWidget` 忽略按压会冒泡到 `TopBar.mousePressEvent`，触发 `startSystemMove()` 原生拖动循环并吞掉 `mouseReleaseEvent`，表现为「单击无效、双击反而最大化」。同时在 `mouseDoubleClickEvent` 中置位 `_suppress_release` 吞掉双击后的第二次 release，避免动作触发两次。
+16. **快捷键作用域**：题库的 `Ctrl+K / Ctrl+Enter / Ctrl+D / Ctrl+S / Alt+↑↓` 使用 `WidgetWithChildrenShortcut`，且提交/调试入口再次校验可见性、登录态、题目集可提交与忙碌状态；`Ctrl+Shift+P` 是主窗口级 `ApplicationShortcut`。不要把题库快捷键改回 `WindowShortcut`，否则会在设置/记录页误触发。
+17. **草稿与编译器**：编辑器 `textChanged` 立即更新本题内存缓冲，定时器只负责 600ms 防抖落库；切题/切题集/窗口关闭/批量提交前必须 flush 当前编辑。题目级 `compiler` 是权威来源，选中时锁定语言下拉并在解题/调试/提交统一通过 `_resolved_compiler()` 解析。
+18. **更新与导出**：更新检查只读公开 GitHub Releases，发现新版本由用户打开浏览器下载，不实现自动静默安装；测试用 `httpx.MockTransport` 注入。导出函数统一以 `.tmp + os.replace` 原子写入，CSV 使用 `utf-8-sig` 只写一个 BOM。
 
 ## 5. 效果图
 

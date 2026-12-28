@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QCursor, QPainter, QPen
+from datetime import datetime, timedelta
+
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QColor, QCursor, QDesktopServices, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
@@ -26,6 +28,7 @@ from app.core.pta.runner import PtaRunner
 from app.core.pta.session import SessionKeeper
 from app.core.sync_worker import SyncWorker
 from app.core.tasks import run_async
+from app.core.updates import RELEASES_PAGE_URL, ReleaseInfo, fetch_latest_release
 from app.infra.config import Settings, load_settings, save_settings
 from app.infra.logger import logger
 from app.ui.interface.records import RecordsPage
@@ -35,10 +38,12 @@ from app.ui.interface.workbench import WorkbenchPage
 from app.ui.theme.native import apply_window_chrome
 from app.ui.theme.theme_manager import ThemeManager, theme_signals
 from app.ui.theme.tokens import palette
+from app.ui.widgets.command_palette import CommandPalette, PaletteCommand
 from app.ui.widgets.components import refresh_children, style_label
 from app.ui.widgets.message_box import MessageBox
 from app.ui.widgets.onboarding import OnboardingDialog
 from app.ui.widgets.toast import toast
+from app.ui.widgets.update_dialog import UpdateDialog
 from app.ui.window_geometry import (
     DEFAULT_WINDOW_HEIGHT,
     DEFAULT_WINDOW_WIDTH,
@@ -359,6 +364,8 @@ class TopBar(QWidget):
     account_logout = pyqtSignal()
     account_login = pyqtSignal()
     retry_failed_requested = pyqtSignal()
+    update_requested = pyqtSignal()
+    palette_requested = pyqtSignal()
     help_requested = pyqtSignal()
     minimize_requested = pyqtSignal()
     maximize_requested = pyqtSignal()
@@ -371,6 +378,7 @@ class TopBar(QWidget):
         self.setFixedHeight(56)
         self._logged_in = False
         self._failed_count = 0
+        self._update_version = ""
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(20, 0, 8, 0)
@@ -452,6 +460,11 @@ class TopBar(QWidget):
             menu.addAction("同步官方数据", self.account_sync.emit)
             if self._failed_count > 0:
                 menu.addAction(f"重试失败题集（{self._failed_count}）", self.retry_failed_requested.emit)
+            menu.addAction(
+                f"发现新版本 v{self._update_version}" if self._update_version else "检查更新",
+                self.update_requested.emit,
+            )
+            menu.addAction("快捷命令 · Ctrl+Shift+P", self.palette_requested.emit)
             menu.addAction("新手引导", self.help_requested.emit)
             menu.addSeparator()
             menu.addAction("退出登录", self.account_logout.emit)
@@ -460,6 +473,11 @@ class TopBar(QWidget):
             menu.addAction("同步官方数据", self.account_sync.emit)
             if self._failed_count > 0:
                 menu.addAction(f"重试失败题集（{self._failed_count}）", self.retry_failed_requested.emit)
+            menu.addAction(
+                f"发现新版本 v{self._update_version}" if self._update_version else "检查更新",
+                self.update_requested.emit,
+            )
+            menu.addAction("快捷命令 · Ctrl+Shift+P", self.palette_requested.emit)
             menu.addAction("新手引导", self.help_requested.emit)
         menu.exec(self.account.mapToGlobal(QPoint(0, self.account.height() + 4)))
 
@@ -500,6 +518,9 @@ class TopBar(QWidget):
 
     def set_failed_sets(self, count: int) -> None:
         self._failed_count = max(0, int(count))
+
+    def set_update_available(self, version: str) -> None:
+        self._update_version = (version or "").strip()
 
     def set_status(self, message: str, kind: str | None = None) -> None:
         pal = palette()
@@ -580,6 +601,9 @@ class MainWindow(QMainWindow):
         self._onboarding_dialog: OnboardingDialog | None = None
         self._error_dialog_open = False
         self._sync_failed_sets: list[str] = []
+        self._latest_release: ReleaseInfo | None = None
+        self._checking_update = False
+        self._palette: CommandPalette | None = None
 
         self.session = SessionKeeper(self.settings)
         self.login_flow = LoginFlow(self.settings, self.session, self)
@@ -625,6 +649,9 @@ class MainWindow(QMainWindow):
 
         self._make_grips()
         self._wire()
+        self._command_shortcut = QShortcut(QKeySequence("Ctrl+Shift+P"), self)
+        self._command_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
+        self._command_shortcut.activated.connect(self.open_command_palette)
         self._apply_theme()
         QTimer.singleShot(0, self._startup)
         QTimer.singleShot(0, self._layout_grips)
@@ -691,6 +718,8 @@ class MainWindow(QMainWindow):
         self.topbar.sync_clicked.connect(self._on_sync_clicked)
         self.topbar.account_sync.connect(self._on_sync_clicked)
         self.topbar.retry_failed_requested.connect(self._retry_failed_sets)
+        self.topbar.update_requested.connect(lambda: self.check_updates(manual=True))
+        self.topbar.palette_requested.connect(self.open_command_palette)
         self.topbar.account_login.connect(self._start_login)
         self.topbar.account_logout.connect(self.request_logout)
         self.topbar.help_requested.connect(self.show_onboarding)
@@ -755,9 +784,13 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------- onboarding / startup
     def _startup(self) -> None:
         if not self.settings.onboarding_done:
-            self.show_onboarding(then=self._bootstrap)
+            self.show_onboarding(then=self._after_startup)
             return
+        self._after_startup()
+
+    def _after_startup(self) -> None:
         self._bootstrap()
+        QTimer.singleShot(2500, self._auto_check_updates)
 
     def show_onboarding(self, then=None) -> None:
         """Show the onboarding tour (modal overlay) and persist that it was seen."""
@@ -839,10 +872,12 @@ class MainWindow(QMainWindow):
         run_async(job, done, lambda _message: None)
 
     def request_logout(self) -> None:
+        running = self.coordinator.queue.active()
         if not MessageBox.confirm(
             self,
             "退出登录",
-            "退出后需要重新登录 PTA 才能继续同步题库与提交记录。",
+            "退出后需要重新登录 PTA 才能继续同步题库与提交记录。"
+            + ("\n\n当前有任务正在运行，退出登录会取消它们，且不会继续自动提交。" if running else ""),
             confirm_text="退出登录",
             cancel_text="取消",
             danger=True,
@@ -851,6 +886,9 @@ class MainWindow(QMainWindow):
         self.logout()
 
     def logout(self) -> None:
+        self.coordinator.cancel_all()
+        if self._sync_thread is not None and self._sync_thread.isRunning():
+            self._sync_thread.requestInterruption()
         self.session.clear()
         bus.session_changed.emit(False)
         self.topbar.set_logged_in(False)
@@ -914,6 +952,127 @@ class MainWindow(QMainWindow):
         self.topbar.set_status(f"同步失败：{message}", "warn")
         self._toast("warning", "同步失败", message)
 
+    # ----------------------------------------------------------------- updates
+    def _auto_check_updates(self) -> None:
+        prefs = self.settings.updates
+        if not prefs.auto_check or self._checking_update:
+            return
+        if prefs.last_checked_at:
+            try:
+                elapsed = datetime.now() - datetime.fromisoformat(prefs.last_checked_at)
+                if elapsed < timedelta(hours=24):
+                    return
+            except ValueError:
+                pass
+        self.check_updates(manual=False)
+
+    def check_updates(self, manual: bool = True) -> None:
+        if self._checking_update:
+            if manual:
+                self._toast("info", "正在检查更新", "请稍候，更新服务响应后会自动提示")
+            return
+        self._checking_update = True
+        if manual:
+            self.topbar.set_status("正在检查更新…", "busy")
+        run_async(
+            lambda: fetch_latest_release(__version__),
+            lambda info: self._on_update_checked(info, manual),
+            lambda message: self._on_update_error(message, manual),
+        )
+
+    def _on_update_checked(self, info: ReleaseInfo, manual: bool) -> None:
+        self._checking_update = False
+        self.settings.updates.last_checked_at = datetime.now().isoformat(timespec="seconds")
+        try:
+            save_settings(self.settings)
+        except OSError as exc:
+            logger.warning("保存更新检查时间失败: %s", exc)
+        self._latest_release = info if info.has_update else None
+        self.topbar.set_update_available(info.version if info.has_update else "")
+        if hasattr(self, "settings_page"):
+            self.settings_page.set_update_state(info)
+        if info.has_update:
+            logger.info("发现新版本 v%s（当前 v%s）", info.version, __version__)
+            if not manual and self.settings.updates.skipped_version == info.version:
+                return
+            self._show_update_dialog(info)
+            return
+        if manual:
+            self.topbar.set_status("已是最新版本", "ok")
+            self._toast("success", "已是最新版本", f"当前 v{__version__} 已是最新")
+
+    def _on_update_error(self, message: str, manual: bool) -> None:
+        self._checking_update = False
+        logger.warning("检查更新失败: %s", message)
+        if manual:
+            self.topbar.set_status("检查更新失败", "warn")
+            self._toast("warning", "检查更新失败", message)
+
+    def _show_update_dialog(self, info: ReleaseInfo) -> None:
+        dialog = UpdateDialog(self, info, __version__)
+        try:
+            dialog.exec()
+            choice = dialog.choice
+        finally:
+            dialog.deleteLater()
+        if choice == "download":
+            QDesktopServices.openUrl(QUrl(info.html_url or RELEASES_PAGE_URL))
+        elif choice == "skip":
+            self.settings.updates.skipped_version = info.version
+            try:
+                save_settings(self.settings)
+            except OSError as exc:
+                logger.warning("保存跳过版本失败: %s", exc)
+            self._toast("info", "已跳过此版本", f"v{info.version} 不再主动提醒，仍可在设置中手动检查")
+
+    # ----------------------------------------------------------- command palette
+    def _palette_commands(self) -> list[PaletteCommand]:
+        return [
+            PaletteCommand("打开工作台", "查看学习进度、最近提交与运行队列", "workbench home 工作台 首页",
+                           lambda: self.navigate("workbench")),
+            PaletteCommand("打开题库", "进入三栏刷题工作区", "solver problem 题库 刷题 题目",
+                           lambda: self.navigate("solver")),
+            PaletteCommand("打开记录", "查看判题历史、统计与运行日志", "records history stats logs 记录 历史 统计 日志",
+                           lambda: self.navigate("records")),
+            PaletteCommand("打开设置", "配置模型、解题参数与更新", "settings config 设置 配置 模型",
+                           lambda: self.navigate("settings")),
+            PaletteCommand("同步官方数据", "刷新题目集、做题状态与提交记录", "sync refresh 同步 刷新 pta 题库",
+                           self._on_sync_clicked),
+            PaletteCommand("切换浅色 / 深色主题", "立即切换并保存界面外观", "theme dark light 主题 浅色 深色 外观",
+                           self._toggle_theme),
+            PaletteCommand("检查更新", "从 GitHub Releases 获取最新版本", "update release github 更新 升级 版本",
+                           lambda: self.check_updates(manual=True)),
+            PaletteCommand("重新观看新手引导", "回顾登录、配置模型与解题流程", "onboarding help guide 引导 帮助 新手",
+                           self.show_onboarding),
+            PaletteCommand("刷新当前页面", "重新读取当前页面的本地数据", "reload refresh 刷新 页面",
+                           self._refresh_current_page),
+        ]
+
+    def open_command_palette(self) -> None:
+        if self._palette is not None:
+            return
+        palette = CommandPalette(self, self._palette_commands())
+        self._palette = palette
+        try:
+            palette.exec()
+        finally:
+            self._palette = None
+            palette.deleteLater()
+
+    def _refresh_current_page(self) -> None:
+        page = self.stack.currentWidget()
+        if page is self.solver:
+            self.solver.reload_sets()
+            self.topbar.set_status("题库数据已刷新", "ok")
+            return
+        if page is self.settings_page:
+            self._toast("info", "设置无需刷新", "修改后点击底部「保存设置」即可生效")
+            return
+        reload_fn = getattr(page, "reload", None)
+        if callable(reload_fn):
+            reload_fn()
+            self.topbar.set_status("当前页面已刷新", "ok")
+
     # --------------------------------------------------------------- settings
     def on_settings_saved(self) -> None:
         try:
@@ -943,6 +1102,9 @@ class MainWindow(QMainWindow):
         apply_window_chrome(self, dark=(palette().name == "dark"))
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        flush = getattr(self.solver, "flush_pending_draft", None)
+        if callable(flush):
+            flush()
         self.coordinator.stop()
         if self._sync_thread is not None and self._sync_thread.isRunning():
             self._sync_thread.requestInterruption()

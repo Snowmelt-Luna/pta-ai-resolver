@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
 )
 from qfluentwidgets import ComboBox, DoubleSpinBox, LineEdit, PasswordLineEdit, SpinBox, SwitchButton
 
+from app import __version__
 from app.core.events import bus
 from app.core.pta.compilers import COMPILERS, sort_codes
 from app.core.pta.compilers import label as compiler_label
@@ -69,6 +70,8 @@ class SettingsPage(QWidget):
         self._row_hints: list[QLabel] = []
         self._account_labels: list[QLabel] = []
         self._theme_applied = ""
+        self._test_token = 0
+        self._testing = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -217,7 +220,10 @@ class SettingsPage(QWidget):
         row = QHBoxLayout()
         row.setSpacing(16)
 
-        theme_card = self._card("外观与引导", "切换后立即预览，保存后持久化；可随时重新观看新手引导")
+        theme_card = self._card(
+            "外观、更新与引导",
+            "主题切换即时预览；更新检查仅读取公开的 GitHub Releases，不会自动下载或安装",
+        )
         theme_row = QFrame(theme_card)
         theme_row.setObjectName("formRow")
         theme_row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -252,6 +258,42 @@ class SettingsPage(QWidget):
         theme_card.body.addWidget(guide_row)
         self._row_labels.append(guide_label)
 
+        auto_update_row = QFrame(theme_card)
+        auto_update_row.setObjectName("formRow")
+        auto_update_row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        auto_layout = QHBoxLayout(auto_update_row)
+        auto_layout.setContentsMargins(0, 6, 0, 6)
+        auto_layout.setSpacing(14)
+        auto_label = QLabel("自动检查更新", auto_update_row)
+        auto_label.setFixedWidth(80)
+        self.auto_update_switch = SwitchButton(auto_update_row)
+        auto_hint = QLabel("每 24 小时最多一次，可随时关闭", auto_update_row)
+        auto_layout.addWidget(auto_label)
+        auto_layout.addWidget(self.auto_update_switch)
+        auto_layout.addWidget(auto_hint)
+        auto_layout.addStretch(1)
+        theme_card.body.addWidget(auto_update_row)
+        self._row_labels.append(auto_label)
+        self._row_hints.append(auto_hint)
+
+        update_row = QFrame(theme_card)
+        update_row.setObjectName("formRow")
+        update_row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        update_layout = QHBoxLayout(update_row)
+        update_layout.setContentsMargins(0, 6, 0, 6)
+        update_layout.setSpacing(14)
+        update_label = QLabel("版本更新", update_row)
+        update_label.setFixedWidth(80)
+        self.update_button = FlatButton("检查更新", "secondary", update_row, small=True)
+        self.update_button.clicked.connect(self._on_check_update)
+        self.update_pill = StatusPill(f"当前 v{__version__}", "neutral", update_row)
+        update_layout.addWidget(update_label)
+        update_layout.addWidget(self.update_button)
+        update_layout.addWidget(self.update_pill)
+        update_layout.addStretch(1)
+        theme_card.body.addWidget(update_row)
+        self._row_labels.append(update_label)
+
         account_card = self._card("账号", "会话由内置登录窗口获取并加密保存")
         account_row = QWidget(account_card)
         account_layout = QHBoxLayout(account_row)
@@ -277,6 +319,15 @@ class SettingsPage(QWidget):
         row.addWidget(account_card, 48)
         return row
 
+    def set_update_state(self, info) -> None:
+        """Reflect the latest update-check result in the settings card."""
+        if getattr(info, "has_update", False):
+            self.update_pill.set_tone("accent", f"发现 v{info.version}")
+            self.update_button.setText("查看更新")
+        else:
+            self.update_pill.set_tone("accepted", f"已是最新 · v{__version__}")
+            self.update_button.setText("检查更新")
+
     def _build_save_bar(self) -> QWidget:
         bar = QWidget(self)
         bar.setObjectName("saveBar")
@@ -300,6 +351,18 @@ class SettingsPage(QWidget):
         self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
         self.test_button.clicked.connect(self._on_test)
         self.theme_seg.changed.connect(self._on_theme_changed)
+        self.update_button.clicked.connect(self._on_check_update)
+        self.base_url_edit.textEdited.connect(self._invalidate_connection)
+        self.model_edit.textEdited.connect(self._invalidate_connection)
+        self.api_key_edit.textEdited.connect(self._invalidate_connection)
+
+    def _invalidate_connection(self, *_args) -> None:
+        """Any edit makes an earlier connection-test result stale."""
+        self._test_token += 1
+        self._testing = False
+        self.test_button.setEnabled(True)
+        self.conn_pill.setVisible(False)
+        self.conn_hint.setText("")
 
     # ------------------------------------------------------------------ theme
     def _apply_theme(self) -> None:
@@ -350,8 +413,10 @@ class SettingsPage(QWidget):
         self.interval_spin.setValue(settings.pta.submit_interval_sec)
         _set_switch(self.auto_submit_switch, settings.automation.auto_submit_programming)
         _set_switch(self.auto_write_switch, settings.automation.auto_write_objective)
+        _set_switch(self.auto_update_switch, settings.updates.auto_check)
         self.theme_seg.set_current(settings.theme, emit=False)
         self._update_account()
+        self._invalidate_connection()
 
     def settings(self) -> Settings:
         owner = self.window()
@@ -375,6 +440,7 @@ class SettingsPage(QWidget):
         settings.pta.submit_interval_sec = float(self.interval_spin.value())
         settings.automation.auto_submit_programming = bool(self.auto_submit_switch.isChecked())
         settings.automation.auto_write_objective = bool(self.auto_write_switch.isChecked())
+        settings.updates.auto_check = bool(self.auto_update_switch.isChecked())
         return settings
 
     def _update_account(self) -> None:
@@ -400,16 +466,24 @@ class SettingsPage(QWidget):
         if preset and (preset["base_url"] or preset["model"]):
             self.base_url_edit.setText(preset["base_url"])
             self.model_edit.setText(preset["model"])
+        self._invalidate_connection()
 
     def _on_theme_changed(self, key: str) -> None:
         self._theme_applied = key
         ThemeManager.apply(key)
 
+    def _on_check_update(self) -> None:
+        checker = getattr(self.window(), "check_updates", None)
+        if callable(checker):
+            checker(manual=True)
+            return
+        toast(self, "warning", "暂不可用", "当前窗口未提供更新检查能力")
+
     def _on_reset(self) -> None:
         if not MessageBox.confirm(
             self,
             "恢复默认设置",
-            "模型地址、解题参数与主题将恢复为默认值；API Key 不会被清除。",
+            "模型地址、解题参数、更新开关与主题将恢复为默认值；API Key 不会被清除。",
             confirm_text="恢复默认",
             cancel_text="取消",
         ):
@@ -428,8 +502,10 @@ class SettingsPage(QWidget):
         self.interval_spin.setValue(defaults.pta.submit_interval_sec)
         _set_switch(self.auto_submit_switch, defaults.automation.auto_submit_programming)
         _set_switch(self.auto_write_switch, defaults.automation.auto_write_objective)
+        _set_switch(self.auto_update_switch, defaults.updates.auto_check)
         self.theme_seg.set_current(defaults.theme, emit=False)
         ThemeManager.apply(defaults.theme)
+        self._invalidate_connection()
         self._toast("info", "已恢复默认值", "点击「保存设置」后生效")
 
     def _on_save(self) -> None:
@@ -454,6 +530,7 @@ class SettingsPage(QWidget):
         target.pta.submit_interval_sec = collected.pta.submit_interval_sec
         target.automation.auto_submit_programming = collected.automation.auto_submit_programming
         target.automation.auto_write_objective = collected.automation.auto_write_objective
+        target.updates.auto_check = collected.updates.auto_check
         try:
             save_settings(target)
         except OSError as exc:
@@ -486,6 +563,9 @@ class SettingsPage(QWidget):
             self.conn_hint.setText("先在下方填写 API Key")
             return
         self.test_button.setEnabled(False)
+        self._testing = True
+        token = self._test_token + 1
+        self._test_token = token
         self.conn_pill.set_tone("accent", "测试中…")
         self.conn_pill.setVisible(True)
         self.conn_hint.setText("")
@@ -501,15 +581,25 @@ class SettingsPage(QWidget):
                 finally:
                     provider.close()
 
-        run_async(job, on_done=self._on_test_done, on_error=self._on_test_error)
+        run_async(
+            job,
+            on_done=lambda result: self._on_test_done(result, token),
+            on_error=lambda message: self._on_test_error(message, token),
+        )
 
-    def _on_test_done(self, result) -> None:
+    def _on_test_done(self, result, token: int | None = None) -> None:
+        if token is not None and token != self._test_token:
+            return
+        self._testing = False
         self.test_button.setEnabled(True)
         elapsed, reply = result if isinstance(result, tuple) else (0.0, "")
         self.conn_pill.set_tone("accepted", f"连接正常 · {elapsed:.1f}s")
         self.conn_hint.setText(f"模型返回：{reply}" if reply else "模型返回为空")
 
-    def _on_test_error(self, message: str) -> None:
+    def _on_test_error(self, message: str, token: int | None = None) -> None:
+        if token is not None and token != self._test_token:
+            return
+        self._testing = False
         self.test_button.setEnabled(True)
         self.conn_pill.set_tone("wrong", "连接失败")
         self.conn_hint.setText(str(message)[:140])

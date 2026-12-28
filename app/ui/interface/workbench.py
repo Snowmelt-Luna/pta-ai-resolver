@@ -651,8 +651,12 @@ class WorkbenchPage(QWidget):
         if entry.state == "done" and entry.status in ("AC", "UNVERIFIED", "GENERATED"):
             text = "√ 已生成 · 待提交"
             color_key = "accent"
-        elif entry.state == "done" and entry.status in ("ACCEPTED", "AC_SUBMITTED", "OBJECTIVE_SAVED"):
-            text = "√ 已通过"
+        elif entry.state == "done" and entry.status == "ACCEPTED":
+            text = "√ 判题通过"
+        elif entry.state == "done" and entry.status == "AC_SUBMITTED":
+            text = "√ 已提交 · 待判题"
+        elif entry.state == "done" and entry.status == "OBJECTIVE_SAVED":
+            text = "√ 客观题已写入"
         if entry.state == "failed" and entry.status:
             status_text = {
                 "SAMPLE_FAILED": "样例未通过",

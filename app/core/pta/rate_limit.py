@@ -82,3 +82,33 @@ _limiter = PtaRateLimiter()
 
 def global_limiter() -> PtaRateLimiter:
     return _limiter
+
+
+class SubmissionGate:
+    """Process-wide pacing for submit/debug/end-exam calls across all workers."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._last_operation = 0.0
+
+    def wait(self, min_interval: float) -> float:
+        interval = max(0.0, float(min_interval or 0.0))
+        started = time.monotonic()
+        with self._lock:
+            target = self._last_operation + interval
+            delay = max(0.0, target - time.monotonic())
+            if delay > 0:
+                time.sleep(delay)
+            self._last_operation = time.monotonic()
+        return time.monotonic() - started
+
+    def reset(self) -> None:
+        with self._lock:
+            self._last_operation = 0.0
+
+
+_submission_gate = SubmissionGate()
+
+
+def global_submission_gate() -> SubmissionGate:
+    return _submission_gate

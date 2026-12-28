@@ -108,6 +108,7 @@ def sync_one_set(
 def sync_problem_sets(client: PtaClient) -> list[ProblemSet]:
     """List my problem sets and merge in per-set metadata (compilers, permission, totals)."""
     sets = client.list_problem_sets()
+    existing = {item.id: item for item in ProblemStore.load_problem_sets()}
     for item in sets:
         try:
             meta = client.get_problem_set_meta(item.id)
@@ -128,9 +129,15 @@ def sync_problem_sets(client: PtaClient) -> list[ProblemSet]:
             summaries = client.get_summaries(item.id)
         except Exception as exc:  # noqa: BLE001
             logger.warning("读取题目集 %s 统计失败: %s", item.id, exc)
-            summaries = {}
-        item.total_problems = int(sum(s["total"] for s in summaries.values()))
-        item.total_score = float(sum(s["total_score"] for s in summaries.values()))
+            summaries = None
+            previous = existing.get(item.id)
+            if previous is not None:
+                # A transient stats failure must not zero an already-known set.
+                item.total_problems = previous.total_problems
+                item.total_score = previous.total_score
+        if summaries is not None:
+            item.total_problems = int(sum(s["total"] for s in summaries.values()))
+            item.total_score = float(sum(s["total_score"] for s in summaries.values()))
         ProblemStore.save_problem_set(item)
     return sets
 
@@ -138,6 +145,10 @@ def sync_problem_sets(client: PtaClient) -> list[ProblemSet]:
 def sync_problems(client: PtaClient, problem_set_id: str, with_status: bool = True) -> list[Problem]:
     """Fetch every supported problem of a set and apply the whole-set status map."""
     problems = client.fetch_all_problems(problem_set_id)
+    existing_status = {
+        problem.id: problem.problem_status
+        for problem in ProblemStore.load_problems(problem_set_id)
+    }
     if with_status:
         try:
             statuses = client.get_problem_status(problem_set_id)
@@ -145,8 +156,11 @@ def sync_problems(client: PtaClient, problem_set_id: str, with_status: bool = Tr
             logger.warning("读取题目集 %s 做题状态失败: %s", problem_set_id, exc)
             statuses = {}
         for problem in problems:
-            if problem.id in statuses:
-                problem.problem_status = statuses[problem.id]
+            # Preserve cached statuses when the status endpoint omits/fails on a problem.
+            problem.problem_status = statuses.get(
+                problem.id,
+                existing_status.get(problem.id, problem.problem_status),
+            )
     ProblemStore.save_problems(problems)
     return problems
 

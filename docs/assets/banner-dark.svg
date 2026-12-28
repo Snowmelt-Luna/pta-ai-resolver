@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-label="PTA AI Resolver — 让每一道题，都有可验证的答案">
-  <title>PTA AI Resolver v0.3.1</title>
+  <title>PTA AI Resolver v0.5.0</title>
   <desc>Windows 桌面端 PTA 辅助工具：官方登录、云端大模型、PTA 在线调试、反馈闭环修复。</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
@@ -52,7 +52,7 @@
     <circle cx="110.2" cy="108.2" r="2.6" fill="#08101C"/>
     <text x="140" y="134" fill="#E9EDF5" font-size="40" font-weight="700" letter-spacing="-0.8">PTA AI Resolver</text>
     <rect x="462" y="102" width="66" height="24" rx="12" fill="#1E2542" stroke="#818CF8" stroke-opacity="0.45"/>
-    <text x="495" y="118" text-anchor="middle" fill="#C7D2FE" font-size="11.5" font-weight="700">v0.3.1</text>
+    <text x="495" y="118" text-anchor="middle" fill="#C7D2FE" font-size="11.5" font-weight="700">v0.5.0</text>
 
     <text x="64" y="190" fill="#C7D2FE" font-size="19" font-weight="600">让每一道题，都有可验证的答案。</text>
     <text x="64" y="219" fill="#9AA6BC" font-size="13.5">官方登录 · 云端大模型 · PTA 在线调试 · 反馈闭环修复</text>
@@ -167,7 +167,7 @@
 
     <!-- footer -->
     <line x1="64" y1="356" x2="1136" y2="356" stroke="#222A3A" stroke-width="1"/>
-    <text x="64" y="380" fill="#9AA6BC" font-size="11">8 个题目集 · 644 道题 · 793 条提交 · 78 项测试</text>
+    <text x="64" y="380" fill="#9AA6BC" font-size="11">8 个题目集 · 644 道题 · 793 条提交 · 98 项测试</text>
     <text x="1136" y="380" text-anchor="end" fill="#9AA6BC" font-size="11">github.com/Snowmelt-Luna/pta-ai-resolver</text>
   </g>
 </svg>

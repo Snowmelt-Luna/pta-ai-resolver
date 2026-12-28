@@ -16,6 +16,7 @@ from app.core.events import bus
 from app.core.pta.client import PtaClient, PtaError
 from app.core.pta.compilers import DEFAULT_COMPILER, normalize
 from app.core.pta.models import JudgeResult, Problem, ProblemType
+from app.core.pta.rate_limit import global_submission_gate
 from app.infra.db import connect
 from app.infra.logger import logger
 
@@ -58,14 +59,11 @@ class PtaRunner:
         self.debug_timeout = debug_timeout
         self.judge_timeout = judge_timeout
         self.submit_interval = submit_interval
-        self._last_submit = 0.0
 
     # --------------------------------------------------------------- helpers
     def _throttle(self) -> None:
-        wait = self.submit_interval - (time.monotonic() - self._last_submit)
-        if wait > 0:
-            time.sleep(wait)
-        self._last_submit = time.monotonic()
+        # Account-level pacing: every worker's PtaRunner shares one gate.
+        global_submission_gate().wait(self.submit_interval)
 
     def _poll(
         self,
@@ -187,15 +185,17 @@ class PtaRunner:
     @staticmethod
     def _map_status(result: str, exceed: str) -> str:
         text = (result or "").upper()
-        if "TIME" in text or "TIME_LIMIT" in exceed.upper():
-            return "TLE"
-        if "MEMORY" in text or "MEMORY" in exceed.upper():
-            return "MLE"
         if "COMPILE" in text:
             return "COMPILE_ERROR"
+        if "RUNTIME" in text:
+            return "RE"
+        if "TIME_LIMIT" in text or text == "TIME" or "TIME_LIMIT" in exceed.upper():
+            return "TLE"
+        if "MEMORY" in text or "MEMORY_LIMIT" in exceed.upper():
+            return "MLE"
         if text in ("WRONG_ANSWER", "PRESENTATION_ERROR"):
             return "WA"
-        if text in ("RUNTIME_ERROR", "SEGMENTATION_FAULT", "NON_ZERO_EXIT_CODE", "FLOAT_ERROR"):
+        if text in ("SEGMENTATION_FAULT", "NON_ZERO_EXIT_CODE", "FLOAT_ERROR"):
             return "RE"
         return text or "RE"
 
@@ -218,10 +218,14 @@ class PtaRunner:
         self._record_submission(exam_id, problem, submission_id, compiler)
         if not poll:
             return submission_id, None
-        result = self._poll(
-            submission_id, custom_test=False,
-            timeout=timeout if timeout is not None else self.judge_timeout,
-        )
+        try:
+            result = self._poll(
+                submission_id, custom_test=False,
+                timeout=timeout if timeout is not None else self.judge_timeout,
+            )
+        except Exception as exc:  # noqa: BLE001 - POST already succeeded; do not invite a retry
+            logger.warning("提交已受理但查询判题失败 submission=%s: %s", submission_id, exc)
+            return submission_id, None
         if not result.timed_out:
             self._update_submission(result)
         return submission_id, result

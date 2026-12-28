@@ -31,7 +31,7 @@ class _SolveRunnable(QRunnable):
     def __init__(
         self,
         settings: Settings,
-        cookies: dict[str, str],
+        cookies: list[dict[str, str]] | dict[str, str],
         exam_id: str,
         problem: Problem,
         compiler: str = DEFAULT_COMPILER,
@@ -44,7 +44,13 @@ class _SolveRunnable(QRunnable):
         # Keep the QRunnable alive until the queued `done` signal has been delivered.
         self.setAutoDelete(False)
         self.settings = settings
-        self.cookies = dict(cookies)
+        if isinstance(cookies, dict):
+            self.cookie_records = [
+                {"name": str(k), "value": str(v), "domain": "pintia.cn", "path": "/"}
+                for k, v in cookies.items()
+            ]
+        else:
+            self.cookie_records = [dict(record) for record in cookies if isinstance(record, dict)]
         self.exam_id = exam_id
         self.problem = problem
         self.compiler = compiler
@@ -61,10 +67,15 @@ class _SolveRunnable(QRunnable):
             )
             return
         self.signals.started.emit(self.problem.id)
-        provider = CloudProvider(self.settings)
-        session = SessionKeeper(self.settings)
+        provider: CloudProvider | None = None
+        session: SessionKeeper | None = None
+        result = SolveResult(
+            self.problem.id, False, "INTERNAL_ERROR", detail="任务未正常完成", compiler=self.compiler
+        )
         try:
-            session.set_cookies(self.cookies, persist=False)
+            provider = CloudProvider(self.settings)
+            session = SessionKeeper(self.settings)
+            session.set_cookie_records(self.cookie_records, persist=False)
             client = PtaClient(session)
             runner = PtaRunner(
                 client,
@@ -90,8 +101,16 @@ class _SolveRunnable(QRunnable):
                 self.problem.id, False, "INTERNAL_ERROR", detail=str(exc), compiler=self.compiler
             )
         finally:
-            provider.close()
-            session.client.close()
+            if provider is not None:
+                try:
+                    provider.close()
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("关闭模型客户端失败: %s", exc)
+            if session is not None:
+                try:
+                    session.client.close()
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("关闭 PTA 会话失败: %s", exc)
         self.signals.done.emit(result)
 
     def _apply_opt_in_side_effects(self, runner: PtaRunner, result: SolveResult) -> SolveResult:
@@ -185,7 +204,8 @@ class TaskCoordinator(QObject):
         self.queue.start([problem])
         self.progress.emit(0, 1)
         runnable = _SolveRunnable(
-            self.settings, dict(self.session.cookies), exam_id, problem, target,
+            self.settings, [dict(record) for record in self.session.cookie_records],
+            exam_id, problem, target,
             cancelled=lambda pid=problem.id: self.queue.is_cancelled(pid),
             previous_code=previous_code, feedback=list(feedback),
         )
@@ -215,11 +235,11 @@ class TaskCoordinator(QObject):
         self.queue.start(problems)
         self.progress.emit(0, self._pending)
         extras = extra_tests_map or {}
-        cookies = dict(self.session.cookies)
+        cookie_records = [dict(record) for record in self.session.cookie_records]
         for problem in problems:
             target = normalize(problem.compiler) or normalize(compiler) or DEFAULT_COMPILER
             runnable = _SolveRunnable(
-                self.settings, cookies, exam_id, problem, target,
+                self.settings, cookie_records, exam_id, problem, target,
                 extras.get(problem.id, []),
                 cancelled=lambda pid=problem.id: self.queue.is_cancelled(pid),
             )
@@ -242,7 +262,9 @@ class TaskCoordinator(QObject):
         self._runnables.pop(result.problem_id, None)
         self._results.append(result)
         self._pending -= 1
-        self.queue.mark_done(result.problem_id, result.status, result.detail, result.attempts)
+        self.queue.mark_done(
+            result.problem_id, result.status, result.detail, result.attempts, ok=result.ok
+        )
         if not result.ok:
             logger.warning("解题失败 problem=%s status=%s detail=%s", result.problem_id, result.status, result.detail)
         self.task_done.emit(result)
@@ -255,5 +277,6 @@ class TaskCoordinator(QObject):
 
     def stop(self) -> None:
         self.cancel_all()
-        self.pool.clear()
+        # Let queued runnables observe the cancellation flag and emit done; pool.clear()
+        # would silently drop them and leave the coordinator pending forever.
         self.pool.waitForDone(5000)

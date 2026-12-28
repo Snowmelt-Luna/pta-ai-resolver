@@ -55,13 +55,18 @@ class TaskQueue(QObject):
             entry.state = "running"
             self.changed.emit()
 
-    def mark_done(self, problem_id: str, status: str, detail: str = "", attempts: int = 0) -> None:
+    def mark_done(
+        self, problem_id: str, status: str, detail: str = "", attempts: int = 0,
+        ok: bool | None = None,
+    ) -> None:
         entry = self._entries.get(problem_id)
         if entry is None:
             return
         if problem_id in self._cancelled:
             entry.state = "cancelled"
-        elif status in ("AC", "GENERATED", "UNVERIFIED"):
+        elif ok is not None:
+            entry.state = "done" if ok else "failed"
+        elif status in ("AC", "GENERATED", "UNVERIFIED", "ACCEPTED", "AC_SUBMITTED", "OBJECTIVE_SAVED"):
             entry.state = "done"
         else:
             entry.state = "failed"

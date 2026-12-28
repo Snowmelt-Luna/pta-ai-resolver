@@ -17,7 +17,8 @@
 │  interface/       workbench · solver · records · settings       │
 │  widgets/         components · glyphs · message_box · toast ·   │
 │                   onboarding · code_editor · statement_view ·   │
-│                   judge_panel · login_dialog · flow_layout      │
+│                   judge_panel · login_dialog · flow_layout ·    │
+│                   command_palette · update_dialog              │
 │  theme/           tokens（设计令牌）· fonts（HarmonyOS Sans）·   │
 │                   theme_manager · native                        │
 ├────────────────────────────────────────────────────────────────┤
@@ -34,6 +35,8 @@
 │  pta/custom_samples.py 用户自定义样例与草稿清理
 │  pta/runner.py    PtaRunner：在线调试 / 正式提交 / 判题轮询      │
 │  pta/sync.py      同步与进度聚合（SetProgress / filter_problems）│
+│  updates.py       GitHub Releases 更新检查（不自动安装）         │
+│  export.py        判题历史 CSV 与错题本 Markdown 导出            │
 │  pta/session.py   SessionKeeper：Cookie + 双重判活              │
 │  pta/login.py     LoginFlow：内置浏览器登录状态机                │
 │  pta/compilers.py 36 个编译器表（展示名、扩展名、是否编译型）     │
@@ -65,17 +68,23 @@
 | `app/ui/widgets/onboarding.py` | 四步新手引导覆盖层（品牌渐变侧栏 + 步骤页 + 圆点指示），`settings.onboarding_done` 持久化 |
 | `app/ui/theme/fonts.py` | 加载 `app/resources/fonts` 下三字重 HarmonyOS Sans SC，失败时回退系统字体；`app_font()` 全局默认字体 |
 | `app/ui/window_geometry.py` | `logical_default_size()` / `default_window_size()` / `centered_position()`：默认窗口 1920×1080 物理像素，按屏幕 DPR 换算为逻辑尺寸，再夹取到可用区并居中 |
+| `app/ui/widgets/command_palette.py` | `Ctrl+Shift+P` 全局快捷命令：页面跳转、同步、主题切换、检查更新、重看引导与刷新当前页；支持关键词过滤与键盘选择 |
+| `app/ui/widgets/update_dialog.py` | 展示新版本号、Release 说明与安装包信息；提供「前往下载 / 稍后提醒 / 跳过此版本」 |
 | `app/infra/errors.py` | `install_exception_hooks()` 接管 `sys.excepthook` 与 `threading.excepthook`，Qt 信号回 UI 线程；`report_exception()` 供后台回调使用 |
 | `app/core/pta/runner.py` | `debug()`（`customTestData` + `custom_test_data_submission=true`）、`submit()`、`submit_objective()`、判题轮询与落库 |
 | `app/core/pta/sync.py` | `sync_problem_sets / sync_problems / refresh_statuses / sync_submissions / sync_one_set / sync_all`；`SyncReport.failed_sets`；`load_progress / load_all_progress / overall_progress / filter_problems` |
 | `app/core/solver/loop.py` | `solve(exam_id, problem, compiler)`、`repair()`、`verify_code()`；每轮生成后 `debug_samples` 全部样例，失败用 `format_debug_feedback` 回灌 |
-| `app/core/coordinator.py` | 单个任务：建独立 `SessionKeeper + PtaClient + PtaRunner + SolverLoop`；队列状态与 UI 信号 |
+| `app/core/coordinator.py` | 单个任务：建独立 `SessionKeeper + PtaClient + PtaRunner + SolverLoop`；复制带域/path 的完整 Cookie 记录；队列状态与 UI 信号 |
+| `app/core/updates.py` | 调用 GitHub `releases/latest`，校验 HTTPS 链接、semver 比较、提取 Windows zip 资产；异常统一为 `UpdateCheckError` |
+| `app/core/export.py` | 直接读取 SQLite，生成 Excel 友好的判题历史 CSV 与按题目集分组的错题本 Markdown（含本机草稿） |
 
 ## 4. 线程与信号
 
 - `run_async(fn, on_done, on_error)`：一次性后台任务（判活、提交、调试、测试连接）；结果经 queued signal 回到 UI 线程。
 - `SyncWorker(QThread)`：三类模式 `auto`（未缓存题集才拉题面）/ `full`（重拉全部题面）/ `sets`（只刷题集列表）。
 - `TaskCoordinator`：`QThreadPool` 并发数 = `solver.ai_concurrency`；每个 `_SolveRunnable` 自带会话；`TaskQueue` 驱动队列条与工作台队列卡片。
+- 更新检查与导出：完成引导后延迟 2.5 秒触发更新检查，24 小时内不重复请求；自动检查失败静默写日志，手动检查给出提示。导出在 UI 线程读取本地 SQLite 并原子写入目标文件。
+- 批量任务：`_SolveRunnable` 复制带 domain/path 的完整 Cookie 记录到独立 `SessionKeeper`；提交/调试/交卷共享进程级 `SubmissionGate`，按用户设置的间隔节流。异常与清理路径保证每条启动的 runnable 恰好发出一次 `done`。
 - 全局总线 `EventBus`：`status_changed`（顶栏状态胶囊）、`progress_changed`（进度实时刷新）、`problem_sets_loaded`、`session_changed`、`log_emitted`。
 
 ## 5. 进度实时同步
@@ -128,4 +137,6 @@ SQLite problems.problem_status  ──▶  load_all_progress()  ──▶  工�
 | 不提供交卷入口 | `end_exam` 能力保留在后端，UI 不暴露，避免不可逆误操作 |
 | 外部写入默认关闭 | 客观题自动写入与样例通过后自动提交编程题均为设置项且默认关闭；批量提交需用户显式点击 |
 | 题面图片异步预缓存 | UI 线程只查本地缓存，缺图在后台下载后按渲染序号刷新，避免网络阻塞界面 |
+| 更新检查只读不安装 | 仅访问公开 GitHub Releases API，发现新版后打开浏览器下载页；自动检查可关闭/跳过版本，不引入签名校验与自动更新机制 |
+| 导出不依赖服务端 | 判题历史与错题本取自本机缓存；CSV 为 UTF-8 BOM，Markdown 代码块仅包含本机草稿，可能不是平台最新提交 |
 | 发布形态 one-folder | `--onedir` + `QTWEBENGINE*` 运行时路径引导 + `tools/verify_bundle.py` 资源自检，规避单文件临时解压目录的 WebEngine 子进程资源缺失 |
